@@ -1,17 +1,37 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Volume2, VolumeX, Share2, RotateCcw, Users, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  Volume2,
+  VolumeX,
+  Share2,
+  RotateCcw,
+  Users,
+  Sparkles,
+  Mic,
+  MicOff,
+  Compass,
+  Sliders,
+  Radio,
+  Image as ImageIcon,
+  Smartphone
+} from 'lucide-react';
 import VoidCanvas from './components/VoidCanvas.jsx';
-import { LAYERS } from './data/philosophy.js';
+import ZenDock from './components/ZenDock.jsx';
+import ArtifactModal from './components/ArtifactModal.jsx';
+import { LAYERS, FRACTAL_PALETTES } from './data/philosophy.js';
+import { calculateArchetype } from './data/archetypes.js';
 import { BOT_USERNAME, APP_SHORT_NAME } from './config.js';
 import {
   initTelegram,
   hapticImpact,
   hapticNotification,
   saveProgress,
-  shareResult
+  loadProgress,
+  addToHomeScreen,
+  shareLinkToTelegram
 } from './utils/telegram.js';
 import { soundEngine } from './utils/soundEngine.js';
-import { quantumSync } from './utils/quantumSync.js';
+import { micAnalyzer } from './utils/micAnalyzer.js';
+import { quantumNetwork } from './utils/quantumSync.js';
 
 export default function App() {
   const [layerIdx, setLayerIdx] = useState(0);
@@ -21,15 +41,38 @@ export default function App() {
   const [thoughtIndex, setThoughtIndex] = useState(0);
   const [silenceScore, setSilenceScore] = useState(100);
 
-  // Состояния 6-го уровня (Квантовая синхронизация двоих)
-  const [partnerConnected, setPartnerConnected] = useState(false);
-  const [partnerPos, setPartnerPos] = useState({ x: 0.6, y: 0, active: false });
+  // Режим песочницы (Zen Mode), частота, цвет фрактала, датчики и микрофон
+  const [zenMode, setZenMode] = useState(false);
+  const [hudHidden, setHudHidden] = useState(false);
+  const [geometryIdx, setGeometryIdx] = useState(0);
+  const [palette, setPalette] = useState(FRACTAL_PALETTES[0]);
+  const [frequencyHz, setFrequencyHz] = useState(432);
+  const [entropy, setEntropy] = useState(0.22);
+  const [micActive, setMicActive] = useState(false);
+  const [gyroEnabled, setGyroEnabled] = useState(false);
+
+  // Живой эфир (счетчик людей онлайн и световые волны)
+  const [onlineCount, setOnlineCount] = useState(1);
+  const [globalWaveTrigger, setGlobalWaveTrigger] = useState(0);
+
+  // Комната 1-на-1 или до 5 человек (с голосом WebRTC + фракталы)
+  const [roomMode, setRoomMode] = useState('1v1');
+  const [roomPeers, setRoomPeers] = useState([]);
+  const [roomMicMuted, setRoomMicMuted] = useState(false);
   const [syncCompleted, setSyncCompleted] = useState(false);
 
+  // Генератор PNG-карточки для соцсетей
+  const [artifactOpen, setArtifactOpen] = useState(false);
+
+  // Телеметрия для расчёта Архетипа
+  const tapIntervalsRef = useRef([]);
+  const lastTapTimeRef = useRef(0);
+  const swipeSmoothnessRef = useRef(50);
   const holdTimerRef = useRef(null);
   const silenceScoreRef = useRef(100);
-  const myPosRef = useRef({ x: -0.6, y: 0, active: false });
-  const partnerPosRef = useRef({ x: 0.6, y: 0, active: false });
+  const myPosRef = useRef({ x: 0, y: 0, active: false });
+  const roomPeersRef = useRef([]);
+  const canvasRef = useRef(null);
 
   const currentLayer = LAYERS[layerIdx];
 
@@ -37,31 +80,55 @@ export default function App() {
     silenceScoreRef.current = silenceScore;
   }, [silenceScore]);
 
-  // Инициализация Telegram и проверка входящей ссылки startapp=sync_...
+  useEffect(() => {
+    roomPeersRef.current = roomPeers;
+  }, [roomPeers]);
+
+  // Инициализация Telegram, загрузка сохранения, запуск Живого Эфира и проверка ссылки комнаты
   useEffect(() => {
     initTelegram();
 
-    const incomingRoom = quantumSync.getIncomingRoom();
-    if (incomingRoom) {
+    loadProgress((saved) => {
+      if (saved?.paletteId) {
+        const found = FRACTAL_PALETTES.find((p) => p.id === saved.paletteId);
+        if (found) setPalette(found);
+      }
+      if (saved?.frequencyHz) setFrequencyHz(saved.frequencyHz);
+    });
+
+    quantumNetwork.initGlobalPulse({
+      onOnlineCountChange: (count) => setOnlineCount(count),
+      onGlobalWave: () => {
+        setGlobalWaveTrigger((n) => n + 1);
+        hapticImpact('soft');
+        soundEngine.pulse(528);
+      }
+    });
+
+    const incoming = quantumNetwork.getIncomingRoom();
+    if (incoming) {
+      // В комнате включаем живой голосовой эфир; отключаем соло-анализатор, чтобы не было конфликта
+      micAnalyzer.stop();
+      setMicActive(false);
+
+      setRoomMode(incoming.mode);
       setLayerIdx(5);
-      quantumSync.connect(incomingRoom, {
-        onPartnerJoin: () => {
-          setPartnerConnected(true);
-          hapticNotification('success');
-        },
-        onPartnerMove: (pos) => {
-          partnerPosRef.current = pos;
-          setPartnerPos(pos);
-        }
+      quantumNetwork.joinRoom(incoming.roomId, incoming.mode, {
+        enableVoice: true,
+        onPeersUpdate: (peers) => setRoomPeers(peers)
       });
     }
 
-    return () => quantumSync.disconnect();
+    return () => {
+      micAnalyzer.stop();
+      soundEngine.stop();
+      quantumNetwork.disconnectAll();
+    };
   }, []);
 
   // Логика СЛОЯ 2: Наблюдение без прикосновений (8 секунд тишины)
   useEffect(() => {
-    if (layerIdx !== 1) return;
+    if (zenMode || layerIdx !== 1) return;
 
     const target = LAYERS[1].target;
     const thoughtsLen = LAYERS[1].thoughts.length;
@@ -85,11 +152,11 @@ export default function App() {
       clearInterval(timer);
       clearInterval(thoughtTimer);
     };
-  }, [layerIdx]);
+  }, [layerIdx, zenMode]);
 
-  // Логика СЛОЯ 4: Удержание импульса в центре
+  // Логика СЛОЯ 4: Удержание импульса и отправка волны в Живой Эфир
   useEffect(() => {
-    if (layerIdx !== 3 || !isHolding) return;
+    if (zenMode || layerIdx !== 3 || !isHolding) return;
 
     const target = LAYERS[3].target;
     holdTimerRef.current = setInterval(() => {
@@ -98,6 +165,8 @@ export default function App() {
         if (prev + 8 >= target) {
           clearInterval(holdTimerRef.current);
           setIsHolding(false);
+          quantumNetwork.sendGlobalWave(palette.primary);
+          setGlobalWaveTrigger((n) => n + 1);
           advanceLayer();
           return target;
         }
@@ -106,26 +175,29 @@ export default function App() {
     }, 200);
 
     return () => clearInterval(holdTimerRef.current);
-  }, [layerIdx, isHolding]);
+  }, [layerIdx, isHolding, zenMode, palette]);
 
-  // Логика СЛОЯ 6: Проверка сближения двух сознаний в реальном времени (без сброса таймера при движении)
+  // Логика СЛОЯ 6: Проверка сближения фракталов в комнате (1-на-1 или до 5 человек)
   useEffect(() => {
-    if (layerIdx !== 5 || syncCompleted) return;
+    if (zenMode || layerIdx !== 5 || syncCompleted) return;
 
     const interval = setInterval(() => {
       const me = myPosRef.current;
-      const partner = partnerPosRef.current;
-      if (!me.active || !partner.active) return;
+      const peers = roomPeersRef.current;
+      if (!me.active || peers.length === 0) return;
 
-      const dist = Math.hypot(me.x - partner.x, me.y - partner.y);
-      if (dist < 0.48) {
+      const anyClose = peers.some(
+        (p) => p.active && Math.hypot(me.x - p.x, me.y - p.y) < 0.55
+      );
+
+      if (anyClose) {
         hapticImpact('medium');
         setProgress((prev) => {
           if (prev + 6 >= 100) {
             clearInterval(interval);
             setSyncCompleted(true);
             hapticNotification('success');
-            soundEngine.pulse();
+            soundEngine.pulse(528);
             return 100;
           }
           return prev + 6;
@@ -134,7 +206,17 @@ export default function App() {
     }, 150);
 
     return () => clearInterval(interval);
-  }, [layerIdx, syncCompleted]);
+  }, [layerIdx, syncCompleted, zenMode]);
+
+  const archetype = useMemo(
+    () =>
+      calculateArchetype({
+        silenceScore,
+        tapIntervals: tapIntervalsRef.current,
+        swipeSmoothness: swipeSmoothnessRef.current
+      }),
+    [silenceScore, layerIdx]
+  );
 
   const advanceLayer = () => {
     hapticNotification('success');
@@ -142,19 +224,32 @@ export default function App() {
     setLayerIdx((prev) => {
       const next = Math.min(prev + 1, 4);
       soundEngine.setLayerFrequency(next);
-      saveProgress(next, silenceScoreRef.current);
+      saveProgress({
+        layerId: next,
+        silenceScore: silenceScoreRef.current,
+        paletteId: palette.id,
+        frequencyHz
+      });
       return next;
     });
     setProgress(0);
   };
 
   const handleTap = () => {
-    if (!soundOn) {
+    if (!soundOn && layerIdx !== 5) {
       const started = soundEngine.toggle();
       setSoundOn(started);
     }
 
+    if (zenMode) return;
+
     if (layerIdx === 0) {
+      const now = performance.now();
+      if (lastTapTimeRef.current > 0) {
+        tapIntervalsRef.current.push(now - lastTapTimeRef.current);
+      }
+      lastTapTimeRef.current = now;
+
       hapticImpact('medium');
       soundEngine.pulse();
       setProgress((prev) => {
@@ -182,7 +277,9 @@ export default function App() {
   };
 
   const handleSwipeDelta = (delta) => {
+    if (zenMode) return;
     if (layerIdx === 2) {
+      swipeSmoothnessRef.current = Math.min(100, swipeSmoothnessRef.current + 1.5);
       const target = LAYERS[2].target;
       setProgress((prev) => {
         const next = prev + delta;
@@ -201,48 +298,97 @@ export default function App() {
   const handleSyncPointerMove = (pos) => {
     if (layerIdx !== 5) return;
     myPosRef.current = pos;
-    quantumSync.sendState({ type: 'move', ...pos });
+    quantumNetwork.sendRoomState({
+      ...pos,
+      color: palette.primary
+    });
   };
 
-  const handleInvitePartner = () => {
-    hapticImpact('medium');
-    const room = quantumSync.createRoom();
-    const inviteUrl = quantumSync.getInviteLink(BOT_USERNAME, APP_SHORT_NAME);
-
-    setLayerIdx(5);
-    setProgress(0);
-    setSyncCompleted(false);
-    soundEngine.setLayerFrequency(5);
-
-    quantumSync.connect(room, {
-      onPartnerJoin: () => {
-        setPartnerConnected(true);
-        hapticNotification('success');
-      },
-      onPartnerMove: (pos) => {
-        partnerPosRef.current = pos;
-        setPartnerPos(pos);
-      }
-    });
-
-    const shareLink = `https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent(
-      'Войди в резонанс со мной. Удерживай экран, чтобы объединить наши пространства в AETHER.'
-    )}`;
-
-    if (window.Telegram?.WebApp?.openTelegramLink) {
-      window.Telegram.WebApp.openTelegramLink(shareLink);
+  // Переключение соло-микрофона (реакция фрактала БЕЗ вывода звука)
+  const handleToggleSoloMic = async () => {
+    hapticImpact('light');
+    if (micActive) {
+      micAnalyzer.stop();
+      setMicActive(false);
     } else {
-      window.open(shareLink, '_blank');
+      const ok = await micAnalyzer.start();
+      setMicActive(ok);
+      if (ok) hapticNotification('success');
     }
   };
 
-  const handleShareSilence = () => {
+  // Включение/выключение гироскопа с запросом прав на iOS
+  const handleToggleGyro = async () => {
     hapticImpact('light');
-    const botUrl =
-      BOT_USERNAME && BOT_USERNAME !== 'YOUR_BOT_USERNAME'
-        ? `https://t.me/${BOT_USERNAME}/${APP_SHORT_NAME}`
-        : window.location.href;
-    shareResult(silenceScore, botUrl);
+    if (gyroEnabled) {
+      setGyroEnabled(false);
+      return;
+    }
+    try {
+      if (typeof DeviceOrientationEvent?.requestPermission === 'function') {
+        const res = await DeviceOrientationEvent.requestPermission();
+        if (res !== 'granted') return;
+      }
+      setGyroEnabled(true);
+      hapticNotification('success');
+    } catch (_) {
+      setGyroEnabled(true);
+    }
+  };
+
+  // Создание комнаты 1-на-1 или до 5 человек со звуком (голосом)
+  const handleCreateVoiceRoom = async (mode = '1v1') => {
+    hapticImpact('medium');
+    // Выключаем соло-микрофон, так как в комнате микрофон работает для голосового эфира
+    micAnalyzer.stop();
+    setMicActive(false);
+
+    const room = quantumNetwork.createRoom(mode);
+    const inviteUrl = quantumNetwork.getInviteLink(BOT_USERNAME, APP_SHORT_NAME);
+
+    setRoomMode(mode);
+    setZenMode(false);
+    setLayerIdx(5);
+    setProgress(0);
+    setSyncCompleted(false);
+    setRoomMicMuted(false);
+
+    await quantumNetwork.joinRoom(room, mode, {
+      enableVoice: true,
+      onPeersUpdate: (peers) => setRoomPeers(peers)
+    });
+
+    const label = mode === 'group5' ? 'групповое поле (до 5 человек)' : 'квантовый резонанс 1-на-1';
+    shareLinkToTelegram(
+      inviteUrl,
+      `Войди в ${label} со мной в AETHER. Включи звук и соедини наши фракталы!`
+    );
+  };
+
+  const handleToggleRoomMic = () => {
+    hapticImpact('light');
+    const muted = quantumNetwork.toggleRoomMicMute();
+    setRoomMicMuted(muted);
+  };
+
+  const handleSelectPalette = (newPal) => {
+    hapticImpact('light');
+    setPalette(newPal);
+    saveProgress({ layerId: layerIdx, silenceScore, paletteId: newPal.id, frequencyHz });
+    if (layerIdx === 5) {
+      quantumNetwork.sendRoomState({ ...myPosRef.current, color: newPal.primary }, true);
+    }
+  };
+
+  const handleSelectFrequency = (hz) => {
+    hapticImpact('light');
+    setFrequencyHz(hz);
+    soundEngine.setSolfeggioFrequency(hz);
+    if (!soundOn) {
+      const started = soundEngine.toggle();
+      setSoundOn(started);
+    }
+    saveProgress({ layerId: layerIdx, silenceScore, paletteId: palette.id, frequencyHz: hz });
   };
 
   const handleToggleSound = (e) => {
@@ -252,16 +398,23 @@ export default function App() {
     hapticImpact('light');
   };
 
+  const handleSendWaveNow = () => {
+    hapticImpact('medium');
+    soundEngine.pulse(528);
+    quantumNetwork.sendGlobalWave(palette.primary);
+    setGlobalWaveTrigger((n) => n + 1);
+  };
+
   const handleRestart = () => {
     hapticImpact('medium');
-    quantumSync.disconnect();
+    quantumNetwork.leaveRoom();
+    setZenMode(false);
     setLayerIdx(0);
     setProgress(0);
     setSilenceScore(100);
-    setPartnerConnected(false);
     setSyncCompleted(false);
-    myPosRef.current = { x: -0.6, y: 0, active: false };
-    partnerPosRef.current = { x: 0.6, y: 0, active: false };
+    tapIntervalsRef.current = [];
+    lastTapTimeRef.current = 0;
     soundEngine.setLayerFrequency(0);
   };
 
@@ -273,108 +426,257 @@ export default function App() {
         layer={layerIdx}
         progress={progress}
         isHolding={isHolding}
-        partnerPos={partnerPos}
+        zenMode={zenMode}
+        geometryIdx={geometryIdx}
+        palette={palette}
+        entropy={entropy}
+        gyroEnabled={gyroEnabled}
+        globalWaveTrigger={globalWaveTrigger}
+        roomPeers={roomPeers}
         onTap={handleTap}
         onSwipeDelta={handleSwipeDelta}
         onSyncPointerMove={handleSyncPointerMove}
+        canvasRefOut={canvasRef}
       />
 
       <div className="ui-layer">
-        <div className="top-bar">
-          <div className="layer-badge">{currentLayer.code}</div>
-          <button className="sound-btn" onClick={handleToggleSound} aria-label="Звук">
-            {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
-          </button>
-        </div>
+        {!hudHidden && (
+          <div className="top-bar">
+            <div className="top-left-group">
+              <div className="layer-badge">{zenMode ? 'ZEN // ПЕСОЧНИЦА' : currentLayer.code}</div>
+              <div className="live-pill" onClick={handleSendWaveNow} style={{ pointerEvents: 'auto', cursor: 'pointer' }}>
+                <span className="live-dot" />
+                <span>Эфир: {onlineCount}</span>
+              </div>
+            </div>
 
-        {layerIdx === 1 && (
-          <div className="thought-bubble">
-            {currentLayer.thoughts[thoughtIndex]}
+            <div className="top-right-group">
+              {!zenMode && (
+                <>
+                  <button
+                    className={`sound-btn ${micActive ? 'active' : ''}`}
+                    onClick={handleToggleSoloMic}
+                    title="Микрофон-визуализатор (без звука)"
+                  >
+                    {micActive ? <Mic size={15} /> : <MicOff size={15} />}
+                  </button>
+                  <button
+                    className={`sound-btn ${gyroEnabled ? 'active' : ''}`}
+                    onClick={handleToggleGyro}
+                    title="Датчики устройства"
+                  >
+                    <Compass size={15} />
+                  </button>
+                  <button
+                    className="sound-btn"
+                    onClick={() => {
+                      hapticImpact('light');
+                      setZenMode(true);
+                    }}
+                    title="Режим Песочницы и цвета фрактала"
+                  >
+                    <Sliders size={15} />
+                  </button>
+                </>
+              )}
+              <button className="sound-btn" onClick={handleToggleSound} aria-label="Звук">
+                {soundOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+              </button>
+            </div>
           </div>
         )}
 
-        <div className="bottom-card">
-          <h1 className="philosophy-title">{currentLayer.title}</h1>
-          <p className="philosophy-text">
-            {layerIdx === 5 && syncCompleted
-              ? 'Граница между «Я» и «Другим» растворилась. Два сознания звучат как единый аккорд.'
-              : currentLayer.text}
-          </p>
+        {!zenMode && layerIdx === 1 && (
+          <div className="thought-bubble">{currentLayer.thoughts[thoughtIndex]}</div>
+        )}
 
-          {layerIdx < 4 && (
-            <>
-              <div className="action-hint">
-                <span>{currentLayer.instruction}</span>
-                <span>{progressPercent}%</span>
-              </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
-              </div>
-            </>
-          )}
+        {zenMode ? (
+          <ZenDock
+            geometryIdx={geometryIdx}
+            onSelectGeometry={(idx) => {
+              hapticImpact('light');
+              setGeometryIdx(idx);
+            }}
+            palette={palette}
+            onSelectPalette={handleSelectPalette}
+            frequencyHz={frequencyHz}
+            onSelectFrequency={handleSelectFrequency}
+            entropy={entropy}
+            onChangeEntropy={setEntropy}
+            micActive={micActive}
+            onToggleMic={handleToggleSoloMic}
+            gyroEnabled={gyroEnabled}
+            onToggleGyro={handleToggleGyro}
+            hudHidden={hudHidden}
+            onToggleHud={() => setHudHidden((h) => !h)}
+            onExitZen={() => {
+              hapticImpact('light');
+              setZenMode(false);
+            }}
+          />
+        ) : (
+          <div className="bottom-card">
+            <h1 className="philosophy-title">{currentLayer.title}</h1>
+            <p className="philosophy-text">
+              {layerIdx === 5 && syncCompleted
+                ? 'Граница между «Я» и «Другими» растворилась. Все сознания в комнате звучат как единый аккорд.'
+                : currentLayer.text}
+            </p>
 
-          {layerIdx === 4 && (
-            <div>
-              <div className="action-hint">
-                <span>Твой Индекс Тишины</span>
-                <span>{silenceScore}%</span>
-              </div>
-
-              <button className="primary-btn sync-btn" onClick={handleInvitePartner}>
-                <span className="btn-inner">
-                  <Users size={15} /> Открыть Слой VI: Синхронизация двоих
-                </span>
-              </button>
-
-              <button className="primary-btn" onClick={handleShareSilence}>
-                <span className="btn-inner">
-                  <Share2 size={15} /> Поделиться Индексом Тишины
-                </span>
-              </button>
-
-              <button className="primary-btn ghost-btn" onClick={handleRestart}>
-                <span className="btn-inner">
-                  <RotateCcw size={13} /> Пройти заново
-                </span>
-              </button>
+            {/* Быстрый выбор цвета своего фрактала на любом этапе */}
+            <div className="zen-color-row" style={{ marginBottom: '12px' }}>
+              {FRACTAL_PALETTES.map((p) => (
+                <button
+                  key={p.id}
+                  className={`color-dot ${palette.id === p.id ? 'selected' : ''}`}
+                  style={{ background: `linear-gradient(135deg, ${p.primary}, ${p.secondary})` }}
+                  onClick={() => handleSelectPalette(p)}
+                  title={`Цвет фрактала: ${p.name}`}
+                />
+              ))}
             </div>
-          )}
 
-          {layerIdx === 5 && (
-            <div>
-              <div className="action-hint">
-                <span>
-                  {syncCompleted
-                    ? 'Единство достигнуто'
-                    : partnerConnected
-                    ? 'Второе сознание в поле! Соедините сферы'
-                    : 'Ожидание подключения второго человека...'}
-                </span>
-                <span>{progressPercent}%</span>
-              </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
-              </div>
+            {layerIdx < 4 && (
+              <>
+                <div className="action-hint">
+                  <span>{currentLayer.instruction}</span>
+                  <span>{progressPercent}%</span>
+                </div>
+                <div className="progress-track">
+                  <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
+                </div>
+                {layerIdx === 3 && (
+                  <button className="primary-btn" onClick={handleSendWaveNow}>
+                    <span className="btn-inner">
+                      <Radio size={14} /> Послать световую волну всем онлайн ({onlineCount})
+                    </span>
+                  </button>
+                )}
+              </>
+            )}
 
-              {!partnerConnected && (
-                <button className="primary-btn" onClick={handleInvitePartner}>
+            {layerIdx === 4 && (
+              <div>
+                <div className="archetype-box">
+                  <div className="archetype-tag">
+                    {archetype.sigil} ТВОЙ АРХЕТИП • ИНДЕКС ТИШИНЫ {silenceScore}%
+                  </div>
+                  <div className="archetype-name">{archetype.title}</div>
+                  <div className="archetype-desc">{archetype.description}</div>
+                </div>
+
+                <div className="btn-grid-2">
+                  <button className="primary-btn sync-btn" onClick={() => handleCreateVoiceRoom('1v1')}>
+                    <span className="btn-inner">
+                      <Users size={14} /> Комната 1 на 1 (Голос)
+                    </span>
+                  </button>
+                  <button className="primary-btn sync-btn" onClick={() => handleCreateVoiceRoom('group5')}>
+                    <span className="btn-inner">
+                      <Users size={14} /> Комната на 5 (Голос)
+                    </span>
+                  </button>
+                </div>
+
+                <div className="btn-grid-2">
+                  <button
+                    className="primary-btn"
+                    onClick={() => {
+                      hapticImpact('medium');
+                      setArtifactOpen(true);
+                    }}
+                  >
+                    <span className="btn-inner">
+                      <ImageIcon size={14} /> Карточка Stories
+                    </span>
+                  </button>
+                  <button
+                    className="primary-btn"
+                    onClick={() => {
+                      hapticImpact('light');
+                      setZenMode(true);
+                    }}
+                  >
+                    <span className="btn-inner">
+                      <Sliders size={14} /> Режим Zen
+                    </span>
+                  </button>
+                </div>
+
+                <div className="btn-grid-2" style={{ marginTop: '6px' }}>
+                  <button className="primary-btn ghost-btn" onClick={addToHomeScreen}>
+                    <span className="btn-inner">
+                      <Smartphone size={13} /> На экран
+                    </span>
+                  </button>
+                  <button className="primary-btn ghost-btn" onClick={handleRestart}>
+                    <span className="btn-inner">
+                      <RotateCcw size={13} /> Заново
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {layerIdx === 5 && (
+              <div>
+                <div className="action-hint">
+                  <span>
+                    {syncCompleted
+                      ? 'Единство достигнуто'
+                      : roomPeers.length > 0
+                      ? `В комнате: ${roomPeers.length + 1} / ${roomMode === 'group5' ? 5 : 2} чел.`
+                      : 'Ожидание участников по ссылке...'}
+                  </span>
+                  <span>{progressPercent}%</span>
+                </div>
+                <div className="progress-track">
+                  <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
+                </div>
+
+                <div className="btn-grid-2">
+                  <button className="primary-btn" onClick={handleToggleRoomMic}>
+                    <span className="btn-inner">
+                      {roomMicMuted ? <MicOff size={14} /> : <Mic size={14} />}
+                      {roomMicMuted ? 'Вкл. голос' : 'Голос в эфире'}
+                    </span>
+                  </button>
+                  <button
+                    className="primary-btn"
+                    onClick={() => {
+                      const url = quantumNetwork.getInviteLink(BOT_USERNAME, APP_SHORT_NAME);
+                      shareLinkToTelegram(
+                        url,
+                        'Присоединяйся в голосовую квантовую комнату AETHER!'
+                      );
+                    }}
+                  >
+                    <span className="btn-inner">
+                      <Share2 size={14} /> Пригласить
+                    </span>
+                  </button>
+                </div>
+
+                <button className="primary-btn ghost-btn" onClick={handleRestart}>
                   <span className="btn-inner">
-                    <Share2 size={15} /> Отправить ссылку еще раз
+                    <Sparkles size={13} /> Выйти из комнаты
                   </span>
                 </button>
-              )}
-
-              {syncCompleted && (
-                <button className="primary-btn" onClick={handleRestart}>
-                  <span className="btn-inner">
-                    <Sparkles size={15} /> Вернуться к истоку
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      <ArtifactModal
+        isOpen={artifactOpen}
+        onClose={() => setArtifactOpen(false)}
+        canvasRef={canvasRef}
+        archetype={archetype}
+        silenceScore={silenceScore}
+        frequencyHz={frequencyHz}
+        palette={palette}
+      />
     </div>
   );
 }

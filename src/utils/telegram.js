@@ -30,23 +30,53 @@ export const hapticNotification = (type = 'success') => {
   } catch (_) {}
 };
 
-export const saveProgress = (layerId, silenceIndex) => {
-  const payload = JSON.stringify({ layerId, silenceIndex, ts: Date.now() });
+export const saveProgress = (data) => {
+  const payload = JSON.stringify({ ...data, ts: Date.now() });
   try {
     const tg = getTg();
     if (tg?.CloudStorage) {
-      tg.CloudStorage.setItem('aether_state', payload);
+      tg.CloudStorage.setItem('aether_state_v2', payload);
     }
-    localStorage.setItem('aether_state', payload);
+    localStorage.setItem('aether_state_v2', payload);
   } catch (_) {}
 };
 
-export const shareResult = (silenceIndex, botUrl) => {
-  const targetUrl = botUrl || window.location.href;
-  const text = `Мой Индекс Тишины в AETHER: ${silenceIndex}%. Исследуй природу реальности.`;
+export const loadProgress = (callback) => {
+  try {
+    const tg = getTg();
+    if (tg?.CloudStorage) {
+      tg.CloudStorage.getItem('aether_state_v2', (err, val) => {
+        if (!err && val) {
+          try {
+            callback(JSON.parse(val));
+            return;
+          } catch (_) {}
+        }
+        const local = localStorage.getItem('aether_state_v2');
+        if (local) callback(JSON.parse(local));
+      });
+      return;
+    }
+    const local = localStorage.getItem('aether_state_v2');
+    if (local) callback(JSON.parse(local));
+  } catch (_) {}
+};
+
+export const addToHomeScreen = () => {
+  try {
+    const tg = getTg();
+    if (typeof tg?.addToHomeScreen === 'function') {
+      tg.addToHomeScreen();
+      return true;
+    }
+  } catch (_) {}
+  return false;
+};
+
+export const shareLinkToTelegram = (url, text) => {
   const shareUrl =
     'https://t.me/share/url?url=' +
-    encodeURIComponent(targetUrl) +
+    encodeURIComponent(url) +
     '&text=' +
     encodeURIComponent(text);
 
