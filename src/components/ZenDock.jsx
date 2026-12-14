@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, Eye, EyeOff, Mic, MicOff, Sparkles } from 'lucide-react';
+import { Compass, Eye, EyeOff, Home, Mic, MicOff } from 'lucide-react';
 import { GEOMETRIES, FRACTAL_PALETTES, SOLFEGGIO_FREQS } from '../data/philosophy.js';
 
 export default function ZenDock({
@@ -17,7 +17,7 @@ export default function ZenDock({
   onToggleGyro,
   hudHidden,
   onToggleHud,
-  onExitZen
+  onExitToMenu
 }) {
   if (hudHidden) {
     return (
@@ -46,7 +46,7 @@ export default function ZenDock({
           <button
             className={`chip-icon-btn ${gyroEnabled ? 'active' : ''}`}
             onClick={onToggleGyro}
-            title="Датчики устройства (Гироскоп)"
+            title="Датчики устройства"
           >
             <Compass size={14} />
           </button>
@@ -56,7 +56,6 @@ export default function ZenDock({
         </div>
       </div>
 
-      {/* Выбор из 6 сакральных геометрий */}
       <div className="zen-row">
         {GEOMETRIES.map((g) => (
           <button
@@ -69,7 +68,6 @@ export default function ZenDock({
         ))}
       </div>
 
-      {/* Выбор цвета фрактала */}
       <div className="zen-color-row">
         {FRACTAL_PALETTES.map((p) => (
           <button
@@ -77,12 +75,10 @@ export default function ZenDock({
             className={`color-dot ${palette.id === p.id ? 'selected' : ''}`}
             style={{ background: `linear-gradient(135deg, ${p.primary}, ${p.secondary})` }}
             onClick={() => onSelectPalette(p)}
-            title={p.name}
           />
         ))}
       </div>
 
-      {/* Селектор частот Сольфеджио */}
       <div className="zen-row">
         {SOLFEGGIO_FREQS.map((f) => (
           <button
@@ -95,7 +91,6 @@ export default function ZenDock({
         ))}
       </div>
 
-      {/* Ползунок энтропии пространства */}
       <div className="zen-slider-row">
         <span>Энтропия</span>
         <input
@@ -110,9 +105,9 @@ export default function ZenDock({
         <span>{Math.round(entropy * 100)}%</span>
       </div>
 
-      <button className="primary-btn ghost-btn" onClick={onExitZen}>
+      <button className="primary-btn ghost-btn" onClick={onExitToMenu}>
         <span className="btn-inner">
-          <Sparkles size={13} /> Вернуться в сюжет 5 слоёв
+          <Home size={13} /> В главное меню Метавселенной
         </span>
       </button>
     </div>

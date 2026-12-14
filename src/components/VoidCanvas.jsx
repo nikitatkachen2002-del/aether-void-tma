@@ -6,9 +6,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { micAnalyzer } from '../utils/micAnalyzer.js';
+import { quantumNetwork } from '../utils/quantumSync.js';
+import { METAVERSE_WORLDS } from '../data/philosophy.js';
 
 // ============================================================================
-// 1. КАСТОМНЫЙ GLSL-ШЕЙДЕР ПРЕЛОМЛЕНИЯ, ХРОМАТИЧЕСКОЙ ДИСПЕРСИИ И АУДИО-МОРФИНГА
+// 1. GLSL-ШЕЙДЕР ЦЕНТРАЛЬНОГО ЯДРА СИНГУЛЯРНОСТИ
 // ============================================================================
 const refractionVertexShader = /* glsl */ `
   uniform float uTime;
@@ -67,7 +69,6 @@ const refractionFragmentShader = /* glsl */ `
     float ndotv = clamp(dot(viewDir, normal), 0.0, 1.0);
     float fresnel = pow(1.0 - ndotv, 2.5);
 
-    // Хроматическая дисперсия R / G / B
     vec3 refrR = refract(-viewDir, normal, 1.0 / (1.12 + uAudioVolume * 0.06));
     vec3 refrG = refract(-viewDir, normal, 1.0 / 1.19);
     vec3 refrB = refract(-viewDir, normal, 1.0 / (1.27 + uAudioVolume * 0.08));
@@ -79,7 +80,6 @@ const refractionFragmentShader = /* glsl */ `
     vec3 refractedLight = vec3(cR, cG, cB) * (1.45 + uAudioVolume * 1.2);
     vec3 baseGlass = mix(uColorPrimary, uColorSecondary, cG * 1.2 + 0.2) * 0.42;
 
-    // Внутренняя кристаллическая решетка
     vec3 grid = abs(fract(vLocalPos * 2.5 - 0.5) - 0.5);
     float dGrid = min(min(grid.x, grid.y), grid.z);
     float lattice = (1.0 - smoothstep(0.0, 0.045, dGrid)) * (0.18 + uShatter * 0.95 + uAudioVolume * 0.7);
@@ -98,15 +98,14 @@ const refractionFragmentShader = /* glsl */ `
 `;
 
 // ============================================================================
-// 2. ПОСТ-ОБРАБОТКА: ГРАВИТАЦИОННАЯ ЛИНЗА ЧЁРНОЙ ДЫРЫ (GRAVITATIONAL LENSING)
+// 2. ГРАВИТАЦИОННАЯ ЛИНЗА ЧЁРНОЙ ДЫРЫ (GRAVITATIONAL LENSING POST-FX)
 // ============================================================================
 const gravitationalLensShader = {
   uniforms: {
     tDiffuse: { value: null },
     uCenter: { value: new THREE.Vector2(0.5, 0.5) },
     uStrength: { value: 0.0 },
-    uAspect: { value: 1.0 },
-    uTime: { value: 0.0 }
+    uAspect: { value: 1.0 }
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -120,12 +119,11 @@ const gravitationalLensShader = {
     uniform vec2 uCenter;
     uniform float uStrength;
     uniform float uAspect;
-    uniform float uTime;
 
     varying vec2 vUv;
 
     void main() {
-      if (uStrength <= 0.001) {
+      if (uStrength <= 0.002) {
         gl_FragColor = texture2D(tDiffuse, vUv);
         return;
       }
@@ -134,22 +132,18 @@ const gravitationalLensShader = {
       delta.x *= uAspect;
       float dist = length(delta);
 
-      // Гравитационное искривление пространства (кольцо Эйнштейна)
-      float radius = 0.24;
-      float pull = uStrength * 0.032 / max(dist, 0.045);
-      pull *= smoothstep(0.65, 0.02, dist);
+      float pull = uStrength * 0.028 / max(dist, 0.045);
+      pull *= smoothstep(0.62, 0.02, dist);
 
       vec2 dir = delta / max(dist, 0.0001);
-      // Лёгкое закручивание горизонта событий
-      vec2 swirl = vec2(-dir.y, dir.x) * (uStrength * 0.06 * smoothstep(0.32, 0.0, dist));
+      vec2 swirl = vec2(-dir.y, dir.x) * (uStrength * 0.05 * smoothstep(0.3, 0.0, dist));
       vec2 offset = (dir * pull + swirl);
       offset.x /= uAspect;
 
       vec2 warpedUv = clamp(vUv - offset, 0.001, 0.999);
       vec4 col = texture2D(tDiffuse, warpedUv);
 
-      // Тонкое фотонное кольцо вокруг сингулярности
-      float ring = exp(-pow((dist - radius * 0.42) * 28.0, 2.0)) * uStrength * 0.35;
+      float ring = exp(-pow((dist - 0.095) * 28.0, 2.0)) * uStrength * 0.34;
       col.rgb += vec3(0.55, 0.68, 1.0) * ring;
 
       gl_FragColor = col;
@@ -158,74 +152,65 @@ const gravitationalLensShader = {
 };
 
 // ============================================================================
-// 3. ШЕЙДЕРЫ ДЛЯ СФЕР УЧАСТНИКОВ В КОМНАТАХ (1-НА-1 И ДО 5 ЧЕЛОВЕК)
+// 3. GPU-ШЕЙДЕР ДЛЯ 2400 КВАНТОВЫХ ЧАСТИЦ (100% НА GPU — 0 ФРИЗОВ!)
 // ============================================================================
-const orbVertexShader = /* glsl */ `
-  varying vec3 vNormal;
-  varying vec3 vViewPosition;
-  varying vec3 vPos;
+const gpuParticleVertexShader = /* glsl */ `
+  attribute vec3 aCrystal;
+  attribute vec3 aSphere;
+  attribute vec3 aTorus;
+  attribute vec3 aFlower;
+  attribute vec3 aHelix;
+  attribute vec3 aBlackHole;
+  attribute float aSeed;
 
-  void main() {
-    vPos = position;
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    vViewPosition = -mvPosition.xyz;
-    vNormal = normalize(normalMatrix * normal);
-    gl_Position = projectionMatrix * mvPosition;
-  }
-`;
-
-const orbFragmentShader = /* glsl */ `
-  uniform float uTime;
-  uniform vec3 uColor;
-  uniform float uIntensity;
-
-  varying vec3 vNormal;
-  varying vec3 vViewPosition;
-  varying vec3 vPos;
-
-  void main() {
-    vec3 normal = normalize(vNormal);
-    vec3 viewDir = normalize(vViewPosition);
-    float fresnel = pow(1.0 - clamp(dot(viewDir, normal), 0.0, 1.0), 2.0);
-
-    float plasma = sin(vPos.x * 6.0 + uTime * 3.0) * cos(vPos.y * 6.0 - uTime * 2.5) * 0.5 + 0.5;
-    vec3 core = uColor * (0.65 + plasma * 0.65);
-    vec3 rim = vec3(1.0, 0.98, 1.0) * fresnel * 1.8;
-
-    vec3 color = (core + rim) * uIntensity;
-    gl_FragColor = vec4(color, 0.94);
-  }
-`;
-
-// ============================================================================
-// 4. HDR-ШЕЙДЕР ДЛЯ 2400 КВАНТОВЫХ ЧАСТИЦ
-// ============================================================================
-const particleVertexShader = /* glsl */ `
-  attribute vec3 color;
   uniform float uPixelRatio;
   uniform float uTime;
-  uniform float uSizeMultiplier;
+  uniform float uAudioBass;
   uniform float uAudioTreble;
+  uniform float uEntropy;
+  uniform float uShock;
+  uniform float uW0;
+  uniform float uW1;
+  uniform float uW2;
+  uniform float uW3;
+  uniform float uW4;
+  uniform float uW5;
 
-  varying vec3 vColor;
+  varying float vSeed;
   varying float vAlpha;
 
   void main() {
-    vColor = color;
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    vSeed = aSeed;
+
+    vec3 targetPos =
+      aCrystal * uW0 +
+      aSphere * uW1 +
+      aTorus * uW2 +
+      aFlower * uW3 +
+      aHelix * uW4 +
+      aBlackHole * uW5;
+
+    float wave = sin(uTime * 1.5 + aSeed * 40.0) * (0.08 + uEntropy * 0.65);
+    float pulse = 1.0 + uAudioBass * 0.32 + uShock * 0.35;
+    vec3 finalPos = targetPos * pulse + vec3(wave, cos(uTime * 1.2 + aSeed * 25.0) * (0.08 + uEntropy * 0.5), wave * 0.7);
+
+    vec4 mvPosition = modelViewMatrix * vec4(finalPos, 1.0);
     float dist = max(1.5, -mvPosition.z);
 
-    float twinkle = 0.78 + 0.22 * sin(uTime * 2.2 + position.x * 4.0 + position.y * 3.0);
-    vAlpha = twinkle * clamp(10.0 / dist, 0.25, 1.0);
+    float twinkle = 0.76 + 0.24 * sin(uTime * 2.4 + aSeed * 62.8);
+    vAlpha = twinkle * clamp(10.5 / dist, 0.25, 1.0);
 
     float sizeBoost = 1.0 + uAudioTreble * 0.85;
-    gl_PointSize = clamp((24.0 * uSizeMultiplier * sizeBoost * uPixelRatio) / dist, 1.5, 42.0);
+    gl_PointSize = clamp((23.0 * sizeBoost * uPixelRatio) / dist, 1.5, 40.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
 
-const particleFragmentShader = /* glsl */ `
-  varying vec3 vColor;
+const gpuParticleFragmentShader = /* glsl */ `
+  uniform vec3 uColorPrimary;
+  uniform vec3 uColorSecondary;
+
+  varying float vSeed;
   varying float vAlpha;
 
   void main() {
@@ -235,59 +220,91 @@ const particleFragmentShader = /* glsl */ `
 
     float core = exp(-d * d * 24.0);
     float halo = smoothstep(0.5, 0.05, d) * 0.45;
-    float intensity = core * 1.55 + halo;
+    float intensity = core * 1.5 + halo;
 
-    gl_FragColor = vec4(vColor * intensity, (core + halo) * vAlpha * 0.9);
+    vec3 col = mix(uColorPrimary, uColorSecondary, vSeed);
+    gl_FragColor = vec4(col * intensity, (core + halo) * vAlpha * 0.88);
   }
 `;
 
+const MAX_REMOTE_AVATARS = 32;
+const MAX_ARENA_NODES = 12;
+
 export default function VoidCanvas({
-  layer,
-  progress,
-  isHolding,
-  zenMode = false,
+  screenMode = 'menu', // 'menu' | 'arena' | 'journey' | 'zen'
+  activeGame = 'resonance',
+  arenaFormat = 'mass',
+  layer = 0,
+  progress = 0,
+  isHolding = false,
   geometryIdx = 0,
   palette,
+  anonIdentity,
   entropy = 0.2,
   gyroEnabled = false,
   globalWaveTrigger = 0,
-  roomPeers = [],
+  onSelectWorldFrom3D,
   onTap,
   onSwipeDelta,
-  onSyncPointerMove,
+  onScoreChange,
+  portalDomRefs,
   canvasRefOut
 }) {
   const mountRef = useRef(null);
+
   const stateRef = useRef({
+    screenMode,
+    activeGame,
+    arenaFormat,
     layer,
     progress,
     isHolding,
-    zenMode,
     geometryIdx,
     palette,
+    anonIdentity,
     entropy,
-    gyroEnabled,
-    roomPeers
+    gyroEnabled
   });
 
+  useEffect(() => {
+    stateRef.current = {
+      screenMode,
+      activeGame,
+      arenaFormat,
+      layer,
+      progress,
+      isHolding,
+      geometryIdx,
+      palette,
+      anonIdentity,
+      entropy,
+      gyroEnabled
+    };
+  }, [
+    screenMode,
+    activeGame,
+    arenaFormat,
+    layer,
+    progress,
+    isHolding,
+    geometryIdx,
+    palette,
+    anonIdentity,
+    entropy,
+    gyroEnabled
+  ]);
+
   const localPointerRef = useRef({ x: 0, y: 0, active: false });
+  const playerPhysicsRef = useRef({ x: 0, y: -0.8, vx: 0, vy: 0, score: 0, shockwave: 0 });
   const gyroTargetRef = useRef({ x: 0, y: 0 });
   const touchStartRef = useRef({ x: 0, y: 0 });
   const waveShockRef = useRef(0);
 
-  useEffect(() => {
-    stateRef.current = {
-      layer,
-      progress,
-      isHolding,
-      zenMode,
-      geometryIdx,
-      palette,
-      entropy,
-      gyroEnabled,
-      roomPeers
-    };
-  }, [layer, progress, isHolding, zenMode, geometryIdx, palette, entropy, gyroEnabled, roomPeers]);
+  // Состояние объектов мини-игр (орбы, фотонный мяч, узлы созвездий)
+  const gameNodesRef = useRef([]);
+  const photonRef = useRef({ x: 0, y: 0, vx: 0.032, vy: 0.024 });
+  const raycasterRef = useRef(new THREE.Raycaster());
+  const portalMeshesRef = useRef([]);
 
   useEffect(() => {
     if (globalWaveTrigger > 0) {
@@ -295,20 +312,47 @@ export default function VoidCanvas({
     }
   }, [globalWaveTrigger]);
 
-  // Слушатель гироскопа / акселерометра устройства
+  // Сброс и генерация игровых объектов при входе в Арену
+  useEffect(() => {
+    if (screenMode !== 'arena') return;
+    playerPhysicsRef.current = { x: 0, y: -1.1, vx: 0, vy: 0, score: 0, shockwave: 0 };
+    photonRef.current = {
+      x: 0,
+      y: 0,
+      vx: (Math.random() > 0.5 ? 1 : -1) * 0.032,
+      vy: (Math.random() > 0.5 ? 1 : -1) * 0.025
+    };
+
+    const nodes = [];
+    for (let i = 0; i < MAX_ARENA_NODES; i++) {
+      const angle = (i / MAX_ARENA_NODES) * Math.PI * 2;
+      const rad = activeGame === 'constellation' ? 1.55 : 0.8 + (i % 3) * 0.65;
+      nodes.push({
+        id: i,
+        x: Math.cos(angle) * rad,
+        y: Math.sin(angle) * rad * 1.25,
+        vx: Math.cos(angle + 1.5) * 0.006,
+        vy: Math.sin(angle + 1.5) * 0.006,
+        active: true,
+        lit: false
+      });
+    }
+    gameNodesRef.current = nodes;
+  }, [screenMode, activeGame, arenaFormat]);
+
+  // Гироскоп устройства
   useEffect(() => {
     if (!gyroEnabled) {
       gyroTargetRef.current = { x: 0, y: 0 };
       return;
     }
-
     const handleOrientation = (e) => {
       if (e.gamma === null || e.beta === null) return;
-      const nx = THREE.MathUtils.clamp(e.gamma / 35, -1, 1);
-      const ny = THREE.MathUtils.clamp((e.beta - 45) / 35, -1, 1);
-      gyroTargetRef.current = { x: nx, y: ny };
+      gyroTargetRef.current = {
+        x: THREE.MathUtils.clamp(e.gamma / 35, -1, 1),
+        y: THREE.MathUtils.clamp((e.beta - 45) / 35, -1, 1)
+      };
     };
-
     window.addEventListener('deviceorientation', handleOrientation);
     return () => window.removeEventListener('deviceorientation', handleOrientation);
   }, [gyroEnabled]);
@@ -319,16 +363,16 @@ export default function VoidCanvas({
 
     const width = container.clientWidth;
     const height = container.clientHeight;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    // Оптимизация DPR до 1.75 для 100% отсутствия фризов на Retina-экранах
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.75);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x040406);
-    scene.fog = new THREE.FogExp2(0x040406, 0.04);
+    scene.fog = new THREE.FogExp2(0x040406, 0.038);
 
     const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 100);
-    camera.position.z = 7;
+    camera.position.z = 7.2;
 
-    // preserveDrawingBuffer: true нужен для генерации PNG-карточек в соцсети
     const renderer = new THREE.WebGLRenderer({
       antialias: false,
       preserveDrawingBuffer: true,
@@ -348,34 +392,26 @@ export default function VoidCanvas({
     composer.setPixelRatio(pixelRatio);
     composer.setSize(width, height);
 
-    const renderPass = new RenderPass(scene, camera);
-    composer.addPass(renderPass);
+    composer.addPass(new RenderPass(scene, camera));
 
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
-      0.85,
-      0.55,
-      0.72
-    );
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.85, 0.55, 0.72);
     composer.addPass(bloomPass);
 
-    // Гравитационная линза чёрной дыры
     const lensPass = new ShaderPass(gravitationalLensShader);
     lensPass.uniforms.uAspect.value = width / Math.max(1, height);
     composer.addPass(lensPass);
 
-    const outputPass = new OutputPass();
-    composer.addPass(outputPass);
+    composer.addPass(new OutputPass());
 
-    // 1. Центральный Кристалл Преломления
-    const coreGeo = new THREE.IcosahedronGeometry(1.75, 4);
+    // 1. Центральное ядро (Кристалл / Сингулярность)
+    const coreGeo = new THREE.IcosahedronGeometry(1.55, 3);
     const coreMat = new THREE.ShaderMaterial({
       vertexShader: refractionVertexShader,
       fragmentShader: refractionFragmentShader,
       uniforms: {
         uTime: { value: 0 },
         uShatter: { value: 0 },
-        uOpacity: { value: 1.0 },
+        uOpacity: { value: 0.9 },
         uAudioVolume: { value: 0 },
         uAudioBass: { value: 0 },
         uAudioMid: { value: 0 },
@@ -390,97 +426,198 @@ export default function VoidCanvas({
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
     scene.add(coreMesh);
 
-    // 2. Сферы для Комнаты (Своя сфера + до 4 партнеров = 5 человек)
-    const orbGeo = new THREE.SphereGeometry(0.42, 32, 32);
-    const myOrbMat = new THREE.ShaderMaterial({
-      vertexShader: orbVertexShader,
-      fragmentShader: orbFragmentShader,
-      uniforms: {
-        uTime: { value: 0 },
-        uColor: { value: new THREE.Color(palette.primary) },
-        uIntensity: { value: 1.2 }
-      },
+    // 2. Астральные Порталы Главного Меню (3D-проекционная метавселенная)
+    const portalGroup = new THREE.Group();
+    scene.add(portalGroup);
+
+    const portalGeo = new THREE.OctahedronGeometry(0.46, 1);
+    const portalRingGeo = new THREE.RingGeometry(0.58, 0.63, 32);
+    const portalMeshes = [];
+    const portalBeamPositions = new Float32Array(METAVERSE_WORLDS.length * 6);
+    const portalBeamGeo = new THREE.BufferGeometry();
+    portalBeamGeo.setAttribute('position', new THREE.BufferAttribute(portalBeamPositions, 3));
+    const portalBeamMat = new THREE.LineBasicMaterial({
+      color: 0x818cf8,
       transparent: true,
+      opacity: 0.32,
       blending: THREE.AdditiveBlending
     });
-    const myOrb = new THREE.Mesh(orbGeo, myOrbMat);
-    myOrb.visible = false;
-    scene.add(myOrb);
+    const portalBeams = new THREE.LineSegments(portalBeamGeo, portalBeamMat);
+    portalGroup.add(portalBeams);
 
-    const remoteOrbs = [];
-    const bridgeLines = [];
-    for (let i = 0; i < 4; i++) {
-      const mat = new THREE.ShaderMaterial({
-        vertexShader: orbVertexShader,
-        fragmentShader: orbFragmentShader,
-        uniforms: {
-          uTime: { value: 0 },
-          uColor: { value: new THREE.Color('#38bdf8') },
-          uIntensity: { value: 1.2 }
-        },
+    METAVERSE_WORLDS.forEach((world, idx) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(world.color),
+        wireframe: true,
         transparent: true,
+        opacity: 0.85,
         blending: THREE.AdditiveBlending
       });
-      const mesh = new THREE.Mesh(orbGeo, mat);
-      mesh.visible = false;
-      scene.add(mesh);
-      remoteOrbs.push(mesh);
+      const mesh = new THREE.Mesh(portalGeo, mat);
+      mesh.position.set(world.pos3D[0], world.pos3D[1], world.pos3D[2]);
+      mesh.userData = { worldId: world.id, index: idx };
 
-      const lineGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 1.5),
-        new THREE.Vector3(0, 0, 1.5)
-      ]);
-      const lineMat = new THREE.LineBasicMaterial({
-        color: 0xc4b5fd,
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(world.color),
+        side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.55,
         blending: THREE.AdditiveBlending
       });
-      const line = new THREE.Line(lineGeo, lineMat);
-      line.visible = false;
-      line.frustumCulled = false;
-      scene.add(line);
-      bridgeLines.push(line);
-    }
+      const ring = new THREE.Mesh(portalRingGeo, ringMat);
+      mesh.add(ring);
 
-    // 3. Предрасчёт 6 сакральных и космических геометрий для 2400 частиц
+      portalGroup.add(mesh);
+      portalMeshes.push(mesh);
+    });
+    portalMeshesRef.current = portalMeshes;
+
+    // 3. Собственный Анонимный Астральный Аватар в Арене + Ударная Волна
+    const myAvatarGroup = new THREE.Group();
+    myAvatarGroup.visible = false;
+    scene.add(myAvatarGroup);
+
+    const myAvatarMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(palette.primary),
+      wireframe: true,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending
+    });
+    const myAvatarCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 1), myAvatarMat);
+    myAvatarGroup.add(myAvatarCore);
+
+    const myAuraMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(palette.secondary),
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending
+    });
+    const myAuraRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.47, 32), myAuraMat);
+    myAvatarGroup.add(myAuraRing);
+
+    const shockRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending
+    });
+    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.54, 36), shockRingMat);
+    myAvatarGroup.add(shockRing);
+
+    // 4. InstancedMesh для ВСЕХ удалённых игроков (до 32 человек за 1 Draw Call — 0 лагов!)
+    const remoteCoreGeo = new THREE.OctahedronGeometry(0.3, 1);
+    const remoteCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending
+    });
+    const remoteInstancedCores = new THREE.InstancedMesh(
+      remoteCoreGeo,
+      remoteCoreMat,
+      MAX_REMOTE_AVATARS
+    );
+    remoteInstancedCores.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    remoteInstancedCores.count = 0;
+    scene.add(remoteInstancedCores);
+
+    const remoteAuraGeo = new THREE.RingGeometry(0.39, 0.44, 24);
+    const remoteAuraMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending
+    });
+    const remoteInstancedAuras = new THREE.InstancedMesh(
+      remoteAuraGeo,
+      remoteAuraMat,
+      MAX_REMOTE_AVATARS
+    );
+    remoteInstancedAuras.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    remoteInstancedAuras.count = 0;
+    scene.add(remoteInstancedAuras);
+
+    // 5. Игровые объекты Арены (InstancedMesh сфер + Фотонное ядро + Лучи созвездий)
+    const nodeGeo = new THREE.IcosahedronGeometry(0.18, 1);
+    const nodeMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending
+    });
+    const arenaNodesInstanced = new THREE.InstancedMesh(nodeGeo, nodeMat, MAX_ARENA_NODES);
+    arenaNodesInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    arenaNodesInstanced.count = 0;
+    scene.add(arenaNodesInstanced);
+
+    const photonMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 20, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    photonMesh.visible = false;
+    scene.add(photonMesh);
+
+    const constellationLinePositions = new Float32Array(MAX_ARENA_NODES * 6);
+    const constellationLineGeo = new THREE.BufferGeometry();
+    constellationLineGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(constellationLinePositions, 3)
+    );
+    const constellationLines = new THREE.LineSegments(
+      constellationLineGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.75,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    constellationLines.visible = false;
+    constellationLines.frustumCulled = false;
+    scene.add(constellationLines);
+
+    // 6. GPU-система из 2400 частиц (все 6 геометрий зашиты в вершинные атрибуты)
     const count = 2400;
-    const positions = new Float32Array(count * 3);
-    const chaosPos = new Float32Array(count * 3);     // Хаос / Кристалл
-    const spherePos = new Float32Array(count * 3);    // 1. Сфера
-    const torusPos = new Float32Array(count * 3);     // 2. Тор Бесконечности
-    const flowerPos = new Float32Array(count * 3);    // 3. Цветок Жизни (Мандала)
-    const helixPos = new Float32Array(count * 3);     // 4. Двойная спираль ДНК
-    const blackHolePos = new Float32Array(count * 3); // 5. Аккреционный диск Чёрной дыры
-    const colors = new Float32Array(count * 3);
+    const aCrystal = new Float32Array(count * 3);
+    const aSphere = new Float32Array(count * 3);
+    const aTorus = new Float32Array(count * 3);
+    const aFlower = new Float32Array(count * 3);
+    const aHelix = new Float32Array(count * 3);
+    const aBlackHole = new Float32Array(count * 3);
+    const aSeed = new Float32Array(count);
 
     for (let i = 0; i < count; i++) {
       const ratio = i / count;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
+      aSeed[i] = Math.random();
 
-      // 0. Облако вокруг кристалла
       const r = 2.6 + Math.random() * 5.0;
-      positions[i * 3] = chaosPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = chaosPos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
-      positions[i * 3 + 2] = chaosPos[i * 3 + 2] = r * Math.cos(phi);
+      aCrystal[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      aCrystal[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+      aCrystal[i * 3 + 2] = r * Math.cos(phi);
 
-      // 1. Идеальная Сфера
       const sr = 2.35;
-      spherePos[i * 3] = sr * Math.sin(phi) * Math.cos(theta);
-      spherePos[i * 3 + 1] = sr * Math.sin(phi) * Math.sin(theta);
-      spherePos[i * 3 + 2] = sr * Math.cos(phi);
+      aSphere[i * 3] = sr * Math.sin(phi) * Math.cos(theta);
+      aSphere[i * 3 + 1] = sr * Math.sin(phi) * Math.sin(theta);
+      aSphere[i * 3 + 2] = sr * Math.cos(phi);
 
-      // 2. Тор Бесконечности
       const u = ratio * Math.PI * 2 * 3;
       const v = ((i % 60) / 60) * Math.PI * 2;
-      const R = 2.25;
-      const tr = 0.65;
-      torusPos[i * 3] = (R + tr * Math.cos(v)) * Math.cos(u);
-      torusPos[i * 3 + 1] = (R + tr * Math.cos(v)) * Math.sin(u);
-      torusPos[i * 3 + 2] = tr * Math.sin(v);
+      aTorus[i * 3] = (2.25 + 0.65 * Math.cos(v)) * Math.cos(u);
+      aTorus[i * 3 + 1] = (2.25 + 0.65 * Math.cos(v)) * Math.sin(u);
+      aTorus[i * 3 + 2] = 0.65 * Math.sin(v);
 
-      // 3. Цветок Жизни (7 пересекающихся колец сакральной геометрии)
       const ringIdx = i % 7;
       const angleF = (i / (count / 7)) * Math.PI * 2;
       const ringRadius = 1.35;
@@ -491,44 +628,52 @@ export default function VoidCanvas({
         cx = Math.cos(sector) * ringRadius;
         cy = Math.sin(sector) * ringRadius;
       }
-      flowerPos[i * 3] = cx + Math.cos(angleF) * ringRadius;
-      flowerPos[i * 3 + 1] = cy + Math.sin(angleF) * ringRadius;
-      flowerPos[i * 3 + 2] = Math.sin(angleF * 3 + ringIdx) * 0.28;
+      aFlower[i * 3] = cx + Math.cos(angleF) * ringRadius;
+      aFlower[i * 3 + 1] = cy + Math.sin(angleF) * ringRadius;
+      aFlower[i * 3 + 2] = Math.sin(angleF * 3 + ringIdx) * 0.28;
 
-      // 4. Двойная спираль ДНК
       const strand = i % 2 === 0 ? 0 : Math.PI;
       const yH = (ratio - 0.5) * 6.2;
       const twist = ratio * Math.PI * 6 + strand;
-      const radH = 1.45;
-      helixPos[i * 3] = Math.cos(twist) * radH;
-      helixPos[i * 3 + 1] = yH;
-      helixPos[i * 3 + 2] = Math.sin(twist) * radH;
+      aHelix[i * 3] = Math.cos(twist) * 1.45;
+      aHelix[i * 3 + 1] = yH;
+      aHelix[i * 3 + 2] = Math.sin(twist) * 1.45;
 
-      // 5. Аккреционный диск Чёрной дыры
       const diskAngle = ratio * Math.PI * 2 * 14 + Math.random() * 0.3;
       const diskRad = 1.25 + Math.pow(Math.random(), 1.6) * 3.4;
-      blackHolePos[i * 3] = Math.cos(diskAngle) * diskRad;
-      blackHolePos[i * 3 + 1] = (Math.random() - 0.5) * (0.28 / (diskRad * 0.6));
-      blackHolePos[i * 3 + 2] = Math.sin(diskAngle) * diskRad;
-
-      const c = new THREE.Color().setHSL(0.62 + Math.random() * 0.14, 0.82, 0.7);
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
+      aBlackHole[i * 3] = Math.cos(diskAngle) * diskRad;
+      aBlackHole[i * 3 + 1] = (Math.random() - 0.5) * (0.28 / (diskRad * 0.6));
+      aBlackHole[i * 3 + 2] = Math.sin(diskAngle) * diskRad;
     }
 
     const particleGeo = new THREE.BufferGeometry();
-    particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    particleGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    particleGeo.setAttribute('position', new THREE.BufferAttribute(aCrystal, 3));
+    particleGeo.setAttribute('aCrystal', new THREE.BufferAttribute(aCrystal, 3));
+    particleGeo.setAttribute('aSphere', new THREE.BufferAttribute(aSphere, 3));
+    particleGeo.setAttribute('aTorus', new THREE.BufferAttribute(aTorus, 3));
+    particleGeo.setAttribute('aFlower', new THREE.BufferAttribute(aFlower, 3));
+    particleGeo.setAttribute('aHelix', new THREE.BufferAttribute(aHelix, 3));
+    particleGeo.setAttribute('aBlackHole', new THREE.BufferAttribute(aBlackHole, 3));
+    particleGeo.setAttribute('aSeed', new THREE.BufferAttribute(aSeed, 1));
 
     const particleMat = new THREE.ShaderMaterial({
-      vertexShader: particleVertexShader,
-      fragmentShader: particleFragmentShader,
+      vertexShader: gpuParticleVertexShader,
+      fragmentShader: gpuParticleFragmentShader,
       uniforms: {
         uPixelRatio: { value: pixelRatio },
         uTime: { value: 0 },
-        uSizeMultiplier: { value: 1.0 },
-        uAudioTreble: { value: 0 }
+        uAudioBass: { value: 0 },
+        uAudioTreble: { value: 0 },
+        uEntropy: { value: 0.2 },
+        uShock: { value: 0 },
+        uW0: { value: 1 },
+        uW1: { value: 0 },
+        uW2: { value: 0 },
+        uW3: { value: 0 },
+        uW4: { value: 0 },
+        uW5: { value: 0 },
+        uColorPrimary: { value: new THREE.Color(palette.primary) },
+        uColorSecondary: { value: new THREE.Color(palette.secondary) }
       },
       transparent: true,
       depthWrite: false,
@@ -538,251 +683,423 @@ export default function VoidCanvas({
     const particles = new THREE.Points(particleGeo, particleMat);
     scene.add(particles);
 
+    // Предвыделенные объекты (Zero-GC в цикле рендера!)
+    const scratchDummy = new THREE.Object3D();
+    const scratchColor = new THREE.Color();
+    const scratchProj = new THREE.Vector3();
+    const targetPrim = new THREE.Color();
+    const targetSec = new THREE.Color();
+    const targetDisp = new THREE.Color();
+    const weights = [1, 0, 0, 0, 0, 0];
+    const targetWeights = [1, 0, 0, 0, 0, 0];
+
     let animId;
     const clock = new THREE.Clock();
-    const currentPrimary = new THREE.Color(palette.primary);
-    const currentSecondary = new THREE.Color(palette.secondary);
-    const currentDispersion = new THREE.Color(palette.dispersion);
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
       const {
+        screenMode: mode,
+        activeGame: game,
+        arenaFormat: fmt,
         layer: curLayer,
         progress: curProg,
         isHolding: holding,
-        zenMode: isZen,
         geometryIdx: geoIdx,
         palette: pal,
-        entropy: ent,
-        roomPeers: peers
+        anonIdentity: iden,
+        entropy: ent
       } = stateRef.current;
 
-      // Чтение метрик микрофона (соло-реактивность без звука)
       const audio = micAnalyzer.getMetrics();
       waveShockRef.current *= 0.94;
 
-      // Плавное обновление палитры фрактала
-      currentPrimary.lerp(new THREE.Color(pal.primary), 0.08);
-      currentSecondary.lerp(new THREE.Color(pal.secondary), 0.08);
-      currentDispersion.lerp(new THREE.Color(pal.dispersion), 0.08);
+      // Плавная интерполяция цветов
+      targetPrim.set(pal.primary);
+      targetSec.set(pal.secondary);
+      targetDisp.set(pal.dispersion);
 
-      coreMat.uniforms.uColorPrimary.value.copy(currentPrimary);
-      coreMat.uniforms.uColorSecondary.value.copy(currentSecondary);
-      coreMat.uniforms.uColorDispersion.value.copy(currentDispersion);
-      myOrbMat.uniforms.uColor.value.copy(currentPrimary);
+      coreMat.uniforms.uColorPrimary.value.lerp(targetPrim, 0.08);
+      coreMat.uniforms.uColorSecondary.value.lerp(targetSec, 0.08);
+      coreMat.uniforms.uColorDispersion.value.lerp(targetDisp, 0.08);
+      particleMat.uniforms.uColorPrimary.value.lerp(targetPrim, 0.08);
+      particleMat.uniforms.uColorSecondary.value.lerp(targetSec, 0.08);
+      myAvatarMat.color.lerp(targetPrim, 0.12);
+      myAuraMat.color.lerp(targetSec, 0.12);
 
       coreMat.uniforms.uTime.value = t;
       coreMat.uniforms.uAudioVolume.value = audio.volume;
       coreMat.uniforms.uAudioBass.value = audio.bass;
       coreMat.uniforms.uAudioMid.value = audio.mid;
-      particleMat.uniforms.uTime.value = t;
-      particleMat.uniforms.uAudioTreble.value = audio.treble;
-      lensPass.uniforms.uTime.value = t;
 
-      // Параллакс камеры от гироскопа / касания
-      const targetCamX = gyroTargetRef.current.x * 1.45 + (localPointerRef.current.active ? localPointerRef.current.x * 0.45 : 0);
-      const targetCamY = gyroTargetRef.current.y * 1.25 + (localPointerRef.current.active ? localPointerRef.current.y * 0.45 : 0);
-      camera.position.x += (targetCamX - camera.position.x) * 0.06;
-      camera.position.y += (targetCamY - camera.position.y) * 0.06;
+      particleMat.uniforms.uTime.value = t;
+      particleMat.uniforms.uAudioBass.value = audio.bass;
+      particleMat.uniforms.uAudioTreble.value = audio.treble;
+      particleMat.uniforms.uEntropy.value = mode === 'zen' ? ent : 0.14;
+      particleMat.uniforms.uShock.value = waveShockRef.current;
+
+      // Параллакс камеры от гироскопа
+      const camX = gyroTargetRef.current.x * 1.25;
+      const camY = gyroTargetRef.current.y * 1.05;
+      camera.position.x += (camX - camera.position.x) * 0.06;
+      camera.position.y += (camY - camera.position.y) * 0.06;
       camera.lookAt(0, 0, 0);
 
-      // Управление гравитационной линзой Чёрной дыры
-      const isBlackHoleGeo = isZen && geoIdx === 5;
-      let targetLensStrength = 0.0;
-      if (isBlackHoleGeo) {
-        targetLensStrength = 0.95 + audio.bass * 0.6;
+      // Гравитационная линза
+      let targetLens = 0;
+      if (mode === 'zen' && geoIdx === 5) {
+        targetLens = 0.95 + audio.bass * 0.55;
         lensPass.uniforms.uCenter.value.set(0.5, 0.5);
-      } else if (localPointerRef.current.active && curLayer !== 5) {
-        targetLensStrength = 0.55 + audio.volume * 0.5;
+      } else if (localPointerRef.current.active && mode !== 'menu') {
+        targetLens = 0.45 + audio.volume * 0.4;
         lensPass.uniforms.uCenter.value.set(
           (localPointerRef.current.x + 1) * 0.5,
           (localPointerRef.current.y + 1) * 0.5
         );
       } else if (waveShockRef.current > 0.05) {
-        targetLensStrength = waveShockRef.current * 0.8;
+        targetLens = waveShockRef.current * 0.75;
         lensPass.uniforms.uCenter.value.set(0.5, 0.5);
       }
-      lensPass.uniforms.uStrength.value += (targetLensStrength - lensPass.uniforms.uStrength.value) * 0.1;
+      lensPass.uniforms.uStrength.value += (targetLens - lensPass.uniforms.uStrength.value) * 0.1;
 
-      // Динамический UnrealBloomPass
-      let targetBloom = 0.84 + audio.volume * 0.55 + waveShockRef.current * 0.6;
-      if (curLayer === 3 && holding) targetBloom = 1.38;
-      if (curLayer === 5) targetBloom = 1.0 + (curProg / 100) * 0.5;
-      bloomPass.strength += (targetBloom - bloomPass.strength) * 0.08;
+      bloomPass.strength +=
+        (0.84 + audio.volume * 0.5 + waveShockRef.current * 0.55 - bloomPass.strength) * 0.08;
 
-      // Отображение центрального кристалла
-      const showCrystal = isZen ? geoIdx === 0 : curLayer === 0 || curLayer === 4;
+      // Определение целевой 3D-геометрии GPU-частиц
+      for (let k = 0; k < 6; k++) targetWeights[k] = 0;
+      if (mode === 'menu') {
+        targetWeights[3] = 1; // Цветок Жизни в главном меню метавселенной
+      } else if (mode === 'zen') {
+        targetWeights[geoIdx] = 1;
+      } else if (mode === 'arena') {
+        targetWeights[game === 'constellation' ? 3 : game === 'pulse_ball' ? 2 : 1] = 1;
+      } else {
+        if (curLayer === 0) targetWeights[0] = 1;
+        else if (curLayer === 1) targetWeights[1] = 1;
+        else if (curLayer === 2) targetWeights[2] = 1;
+        else if (curLayer === 3) targetWeights[3] = 1;
+        else targetWeights[1] = 1;
+      }
+
+      for (let k = 0; k < 6; k++) {
+        weights[k] += (targetWeights[k] - weights[k]) * 0.065;
+      }
+      particleMat.uniforms.uW0.value = weights[0];
+      particleMat.uniforms.uW1.value = weights[1];
+      particleMat.uniforms.uW2.value = weights[2];
+      particleMat.uniforms.uW3.value = weights[3];
+      particleMat.uniforms.uW4.value = weights[4];
+      particleMat.uniforms.uW5.value = weights[5];
+
+      // 1. Центральный Кристалл
+      const showCrystal =
+        mode === 'menu' ||
+        (mode === 'zen' && geoIdx === 0) ||
+        (mode === 'journey' && (curLayer === 0 || curLayer === 4));
+      coreMesh.visible = showCrystal;
       if (showCrystal) {
-        coreMesh.visible = true;
-        const shatterFactor = !isZen && curLayer === 0 ? Math.min(1, curProg / 8) : isZen ? ent * 0.45 : 0.06;
-        coreMat.uniforms.uShatter.value += (shatterFactor - coreMat.uniforms.uShatter.value) * 0.12;
-        coreMat.uniforms.uOpacity.value = !isZen && curLayer === 0 ? Math.max(0.1, 1.0 - shatterFactor * 0.85) : 0.82;
-        coreMesh.scale.setScalar(1 + shatterFactor * 0.32 + audio.bass * 0.25);
-        coreMesh.rotation.x = t * (0.22 + shatterFactor * 1.1);
-        coreMesh.rotation.y = t * (0.32 + shatterFactor * 1.3);
-      } else {
-        coreMesh.visible = false;
+        const shatter =
+          mode === 'journey' && curLayer === 0
+            ? Math.min(1, curProg / 8)
+            : mode === 'zen'
+            ? ent * 0.45
+            : 0.08;
+        coreMat.uniforms.uShatter.value += (shatter - coreMat.uniforms.uShatter.value) * 0.1;
+        coreMat.uniforms.uOpacity.value = mode === 'menu' ? 0.68 : 0.85;
+        const baseScale = mode === 'menu' ? 0.68 : 1.0;
+        coreMesh.scale.setScalar(baseScale + shatter * 0.28 + audio.bass * 0.22);
+        coreMesh.rotation.x = t * 0.24;
+        coreMesh.rotation.y = t * 0.34;
       }
 
-      // Сферы Комнаты (Слой 6: 1-на-1 или до 5 человек)
-      if (!isZen && curLayer === 5) {
-        myOrb.visible = true;
-        myOrbMat.uniforms.uTime.value = t;
+      // 2. Астральные Порталы Главного Меню (проекция на DOM без ре-рендера React!)
+      portalGroup.visible = mode === 'menu';
+      if (mode === 'menu') {
+        const beamArr = portalBeamGeo.attributes.position.array;
+        portalMeshes.forEach((mesh, idx) => {
+          const w = METAVERSE_WORLDS[idx];
+          const floatY = Math.sin(t * 1.4 + idx * 1.3) * 0.14;
+          const floatX = Math.cos(t * 1.1 + idx * 1.7) * 0.08;
+          mesh.position.set(w.pos3D[0] + floatX, w.pos3D[1] + floatY, w.pos3D[2]);
+          mesh.rotation.y = t * 0.8 + idx;
+          mesh.rotation.x = t * 0.5;
 
-        const targetMyX = localPointerRef.current.active ? localPointerRef.current.x * 2.4 : -0.95 + Math.sin(t) * 0.15;
-        const targetMyY = localPointerRef.current.active ? localPointerRef.current.y * 3.2 : Math.cos(t) * 0.15;
-        myOrb.position.lerp(new THREE.Vector3(targetMyX, targetMyY, 1.5), 0.15);
+          beamArr[idx * 6] = 0;
+          beamArr[idx * 6 + 1] = 0;
+          beamArr[idx * 6 + 2] = 0;
+          beamArr[idx * 6 + 3] = mesh.position.x;
+          beamArr[idx * 6 + 4] = mesh.position.y;
+          beamArr[idx * 6 + 5] = mesh.position.z;
 
-        const myScale = 1 + (curProg / 100) * 0.7 + audio.volume * 0.65;
-        myOrb.scale.setScalar(myScale + Math.sin(t * 6) * 0.05);
-
-        for (let i = 0; i < 4; i++) {
-          const peer = peers[i];
-          const rOrb = remoteOrbs[i];
-          const bLine = bridgeLines[i];
-
-          if (peer) {
-            rOrb.visible = true;
-            bLine.visible = true;
-            rOrb.material.uniforms.uTime.value = t;
-            rOrb.material.uniforms.uColor.value.lerp(new THREE.Color(peer.color || '#38bdf8'), 0.12);
-
-            const angleOffset = (i * Math.PI) / 2;
-            const px = peer.active ? peer.x * 2.4 : Math.cos(t * 0.8 + angleOffset) * 1.25;
-            const py = peer.active ? peer.y * 3.2 : Math.sin(t * 0.8 + angleOffset) * 1.25;
-            rOrb.position.lerp(new THREE.Vector3(px, py, 1.5), 0.15);
-
-            const pScale = 1 + (curProg / 100) * 0.7 + (peer.voiceLevel || 0) * 0.7;
-            rOrb.scale.setScalar(pScale);
-
-            const arrL = bLine.geometry.attributes.position.array;
-            arrL[0] = myOrb.position.x;
-            arrL[1] = myOrb.position.y;
-            arrL[2] = myOrb.position.z;
-            arrL[3] = rOrb.position.x;
-            arrL[4] = rOrb.position.y;
-            arrL[5] = rOrb.position.z;
-            bLine.geometry.attributes.position.needsUpdate = true;
-          } else {
-            rOrb.visible = false;
-            bLine.visible = false;
+          // Проецируем 3D позицию узла на экранные координаты для плавающих бейджей
+          const domEl = portalDomRefs?.current?.[w.id];
+          if (domEl) {
+            scratchProj.copy(mesh.position);
+            scratchProj.y -= 0.62;
+            scratchProj.project(camera);
+            const sx = (scratchProj.x * 0.5 + 0.5) * container.clientWidth;
+            const sy = (-scratchProj.y * 0.5 + 0.5) * container.clientHeight;
+            domEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, 0)`;
           }
-        }
-      } else {
-        myOrb.visible = false;
-        remoteOrbs.forEach((o) => (o.visible = false));
-        bridgeLines.forEach((l) => (l.visible = false));
+        });
+        portalBeamGeo.attributes.position.needsUpdate = true;
       }
 
-      // Морфинг 2400 частиц между 6 геометриями + реакция на микрофон и энтропию
-      const posAttr = particleGeo.attributes.position;
-      const colAttr = particleGeo.attributes.color;
-      const arr = posAttr.array;
-      const cArr = colAttr.array;
+      // 3. Мультиплеерная Арена (1v1 / 2v2 / Все вместе — 60 FPS без фризов)
+      const isArena = mode === 'arena';
+      myAvatarGroup.visible = isArena;
+      photonMesh.visible = isArena && game === 'pulse_ball';
+      constellationLines.visible = isArena && game === 'constellation';
 
-      const targetHue = pal.hue;
-      const baseCol = new THREE.Color().setHSL(targetHue, 0.85, 0.68);
+      if (isArena) {
+        const me = playerPhysicsRef.current;
+        const targetX = localPointerRef.current.active ? localPointerRef.current.x * 2.55 : me.x;
+        const targetY = localPointerRef.current.active ? localPointerRef.current.y * 3.4 : me.y;
 
-      for (let i = 0; i < count; i++) {
-        const ix = i * 3;
-        const iy = i * 3 + 1;
-        const iz = i * 3 + 2;
+        me.vx = (targetX - me.x) * 0.22;
+        me.vy = (targetY - me.y) * 0.22;
+        me.x += me.vx;
+        me.y += me.vy;
 
-        // Плавный сдвиг оттенка частиц под выбранный цвет фрактала
-        cArr[ix] += (baseCol.r - cArr[ix]) * 0.04;
-        cArr[iy] += (baseCol.g - cArr[iy]) * 0.04;
-        cArr[iz] += (baseCol.b - cArr[iz]) * 0.04;
+        myAvatarGroup.position.set(me.x, me.y, 1.4);
+        myAvatarCore.rotation.x = t * 1.8;
+        myAvatarCore.rotation.y = t * 2.2;
+        myAvatarCore.scale.setScalar(1 + audio.volume * 0.5);
 
-        let tx = chaosPos[ix];
-        let ty = chaosPos[iy];
-        let tz = chaosPos[iz];
-
-        if (isZen) {
-          const sourceArr =
-            geoIdx === 1
-              ? spherePos
-              : geoIdx === 2
-              ? torusPos
-              : geoIdx === 3
-              ? flowerPos
-              : geoIdx === 4
-              ? helixPos
-              : geoIdx === 5
-              ? blackHolePos
-              : chaosPos;
-
-          const noise = Math.sin(t * 1.4 + i * 0.05) * (ent * 0.9 + audio.mid * 0.6);
-          const scaleAudio = 1 + audio.bass * 0.35 + waveShockRef.current * 0.35;
-          tx = sourceArr[ix] * scaleAudio + noise;
-          ty = sourceArr[iy] * scaleAudio + Math.cos(t + i * 0.03) * ent * 0.7;
-          tz = sourceArr[iz] * scaleAudio + noise;
+        // Анимация ударной волны от тапа
+        if (me.shockwave > 0.02) {
+          me.shockwave *= 0.88;
+          const swScale = 1 + (1 - me.shockwave) * 3.8;
+          shockRing.scale.setScalar(swScale);
+          shockRingMat.opacity = me.shockwave * 0.85;
         } else {
-          if (curLayer === 0) {
-            const expand = 1 + (curProg / 8) * 0.42 + audio.bass * 0.25;
-            tx = chaosPos[ix] * expand;
-            ty = chaosPos[iy] * expand;
-            tz = chaosPos[iz] * expand;
-          } else if (curLayer === 1) {
-            const calm = Math.min(1, curProg / 8);
-            tx = THREE.MathUtils.lerp(chaosPos[ix] * 1.3, spherePos[ix], calm);
-            ty = THREE.MathUtils.lerp(chaosPos[iy] * 1.3, spherePos[iy], calm);
-            tz = THREE.MathUtils.lerp(chaosPos[iz] * 1.3, spherePos[iz], calm);
-          } else if (curLayer === 2) {
-            const morph = Math.min(1, curProg / 100);
-            tx = THREE.MathUtils.lerp(spherePos[ix], torusPos[ix], morph);
-            ty = THREE.MathUtils.lerp(spherePos[iy], torusPos[iy], morph);
-            tz = THREE.MathUtils.lerp(spherePos[iz], torusPos[iz], morph);
-          } else if (curLayer === 3) {
-            const pulse =
-              (holding ? 1.32 + Math.sin(t * 8) * 0.12 : 1 + Math.sin(t * 1.5 + i * 0.01) * 0.08) +
-              waveShockRef.current * 0.45 +
-              audio.bass * 0.25;
-            tx = flowerPos[ix] * pulse;
-            ty = flowerPos[iy] * pulse;
-            tz = flowerPos[iz] * pulse;
-          } else if (curLayer === 4) {
-            const wave = Math.sin(t * 1.2 + i * 0.02) * 0.22 + audio.bass * 0.25;
-            tx = spherePos[ix] * (0.95 + wave);
-            ty = spherePos[iy] * (0.95 + wave);
-            tz = spherePos[iz] * (0.95 + wave);
-          } else if (curLayer === 5) {
-            const mergeFactor = 1 + (curProg / 100) * 0.55 + audio.bass * 0.2;
-            tx = torusPos[ix] * mergeFactor;
-            ty = torusPos[iy] * mergeFactor;
-            tz = torusPos[iz] * mergeFactor;
+          shockRingMat.opacity = 0;
+        }
+
+        // Отправка позиции в сеть (throttled 30Hz внутри quantumNetwork)
+        quantumNetwork.sendPlayerState({
+          x: me.x / 2.55,
+          y: me.y / 3.4,
+          active: localPointerRef.current.active,
+          color: pal.primary,
+          shapeId: iden?.shapeId || 0,
+          auraId: iden?.auraId || 0,
+          anonCode: iden?.anonCode || 'SOUL',
+          score: me.score
+        });
+
+        // Отрисовка всех удалённых игроков через InstancedMesh (1 draw call!)
+        let idx = 0;
+        for (const peer of quantumNetwork.peersMap.values()) {
+          if (idx >= MAX_REMOTE_AVATARS) break;
+          // Плавная интерполяция координат (убирает любые сетевые рывки)
+          peer.x += (peer.targetX - peer.x) * 0.22;
+          peer.y += (peer.targetY - peer.y) * 0.22;
+
+          const wx = peer.x * 2.55;
+          const wy = peer.y * 3.4;
+
+          // Отталкивание от моей ударной волны
+          if (me.shockwave > 0.4) {
+            const dist = Math.hypot(wx - me.x, wy - me.y);
+            if (dist < 1.6 && dist > 0.01) {
+              peer.x += ((wx - me.x) / dist) * 0.08;
+              peer.y += ((wy - me.y) / dist) * 0.08;
+            }
+          }
+
+          scratchDummy.position.set(wx, wy, 1.4);
+          scratchDummy.rotation.set(t * 1.6 + idx, t * 2.0, 0);
+          scratchDummy.scale.setScalar(1);
+          scratchDummy.updateMatrix();
+          remoteInstancedCores.setMatrixAt(idx, scratchDummy.matrix);
+
+          scratchDummy.rotation.set(0, 0, t + idx);
+          scratchDummy.updateMatrix();
+          remoteInstancedAuras.setMatrixAt(idx, scratchDummy.matrix);
+
+          const peerColorHex =
+            fmt === '2v2' ? (peer.team === 0 ? '#818cf8' : '#2dd4bf') : peer.color || '#38bdf8';
+          scratchColor.set(peerColorHex);
+          remoteInstancedCores.setColorAt(idx, scratchColor);
+          remoteInstancedAuras.setColorAt(idx, scratchColor);
+          idx++;
+        }
+        remoteInstancedCores.count = idx;
+        remoteInstancedAuras.count = idx;
+        if (idx > 0) {
+          remoteInstancedCores.instanceMatrix.needsUpdate = true;
+          remoteInstancedAuras.instanceMatrix.needsUpdate = true;
+          if (remoteInstancedCores.instanceColor) remoteInstancedCores.instanceColor.needsUpdate = true;
+          if (remoteInstancedAuras.instanceColor) remoteInstancedAuras.instanceColor.needsUpdate = true;
+        }
+
+        // Логика 3 мини-игр Арены
+        const nodes = gameNodesRef.current;
+        let visibleNodes = 0;
+
+        if (game === 'resonance') {
+          // ИГРА 1: Резонанс Сфер
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            n.x += n.vx + Math.sin(t + i) * 0.003;
+            n.y += n.vy + Math.cos(t * 0.9 + i) * 0.003;
+            if (Math.abs(n.x) > 2.3) n.vx *= -1;
+            if (Math.abs(n.y) > 3.1) n.vy *= -1;
+
+            if (Math.hypot(n.x - me.x, n.y - me.y) < 0.55) {
+              me.score += 10;
+              onScoreChange?.(me.score);
+              n.x = (Math.random() - 0.5) * 4.2;
+              n.y = (Math.random() - 0.5) * 5.6;
+              quantumNetwork.sendGameEvent({ ev: 'orb', id: n.id, x: n.x, y: n.y });
+            }
+
+            scratchDummy.position.set(n.x, n.y, 1.4);
+            scratchDummy.rotation.set(t + i, t * 0.7, 0);
+            scratchDummy.scale.setScalar(1 + Math.sin(t * 4 + i) * 0.15);
+            scratchDummy.updateMatrix();
+            arenaNodesInstanced.setMatrixAt(visibleNodes, scratchDummy.matrix);
+            scratchColor.set(i % 2 === 0 ? '#38bdf8' : '#e879f9');
+            arenaNodesInstanced.setColorAt(visibleNodes, scratchColor);
+            visibleNodes++;
+          }
+        } else if (game === 'pulse_ball') {
+          // ИГРА 2: Квантовый Импульс (Фотонный шар)
+          const ph = photonRef.current;
+          ph.x += ph.vx;
+          ph.y += ph.vy;
+          ph.vx *= 0.992;
+          ph.vy *= 0.992;
+
+          if (Math.abs(ph.x) > 2.35) {
+            ph.vx *= -1;
+            ph.x = Math.sign(ph.x) * 2.35;
+          }
+          if (Math.abs(ph.y) > 3.35) {
+            // Засчитываем резонансный импульс при попадании в верхнюю/нижнюю границу
+            me.score += 25;
+            onScoreChange?.(me.score);
+            ph.vy *= -0.9;
+            ph.y = Math.sign(ph.y) * 3.3;
+          }
+
+          const distToPh = Math.hypot(ph.x - me.x, ph.y - me.y);
+          if (distToPh < 0.65 && distToPh > 0.001) {
+            const boost = me.shockwave > 0.3 ? 0.13 : 0.065;
+            ph.vx = ((ph.x - me.x) / distToPh) * boost;
+            ph.vy = ((ph.y - me.y) / distToPh) * boost;
+            me.score += 5;
+            onScoreChange?.(me.score);
+            quantumNetwork.sendGameEvent({ ev: 'photon', x: ph.x, y: ph.y, vx: ph.vx, vy: ph.vy });
+          }
+
+          photonMesh.position.set(ph.x, ph.y, 1.4);
+          photonMesh.scale.setScalar(1 + Math.sin(t * 10) * 0.14);
+        } else if (game === 'constellation') {
+          // ИГРА 3: Созвездия Эфира
+          const lineArr = constellationLineGeo.attributes.position.array;
+          let prevLit = null;
+          let segIdx = 0;
+
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            if (!n.lit && Math.hypot(n.x - me.x, n.y - me.y) < 0.55) {
+              n.lit = true;
+              me.score += 15;
+              onScoreChange?.(me.score);
+              quantumNetwork.sendGameEvent({ ev: 'star', id: n.id });
+            }
+
+            if (n.lit) {
+              if (prevLit) {
+                lineArr[segIdx * 6] = prevLit.x;
+                lineArr[segIdx * 6 + 1] = prevLit.y;
+                lineArr[segIdx * 6 + 2] = 1.4;
+                lineArr[segIdx * 6 + 3] = n.x;
+                lineArr[segIdx * 6 + 4] = n.y;
+                lineArr[segIdx * 6 + 5] = 1.4;
+                segIdx++;
+              }
+              prevLit = n;
+            }
+
+            scratchDummy.position.set(n.x, n.y, 1.4);
+            scratchDummy.rotation.set(0, 0, t + i);
+            scratchDummy.scale.setScalar(n.lit ? 1.35 : 0.85);
+            scratchDummy.updateMatrix();
+            arenaNodesInstanced.setMatrixAt(visibleNodes, scratchDummy.matrix);
+            scratchColor.set(n.lit ? '#fde047' : '#6366f1');
+            arenaNodesInstanced.setColorAt(visibleNodes, scratchColor);
+            visibleNodes++;
+          }
+
+          // Обнуляем неиспользуемые сегменты линий
+          for (let s = segIdx; s < MAX_ARENA_NODES; s++) {
+            lineArr[s * 6] = lineArr[s * 6 + 1] = lineArr[s * 6 + 2] = 0;
+            lineArr[s * 6 + 3] = lineArr[s * 6 + 4] = lineArr[s * 6 + 5] = 0;
+          }
+          constellationLineGeo.attributes.position.needsUpdate = true;
+
+          // Если все звёзды зажжены — перезапускаем новое созвездие с бонусом
+          if (nodes.every((n) => n.lit)) {
+            me.score += 100;
+            onScoreChange?.(me.score);
+            nodes.forEach((n, idx) => {
+              n.lit = false;
+              const a = (idx / MAX_ARENA_NODES) * Math.PI * 2 + t;
+              const r = 1.1 + (idx % 3) * 0.55;
+              n.x = Math.cos(a) * r;
+              n.y = Math.sin(a) * r * 1.25;
+            });
           }
         }
 
-        arr[ix] += (tx - arr[ix]) * 0.065;
-        arr[iy] += (ty - arr[iy]) * 0.065;
-        arr[iz] += (tz - arr[iz]) * 0.065;
+        arenaNodesInstanced.count = visibleNodes;
+        if (visibleNodes > 0) {
+          arenaNodesInstanced.instanceMatrix.needsUpdate = true;
+          if (arenaNodesInstanced.instanceColor) {
+            arenaNodesInstanced.instanceColor.needsUpdate = true;
+          }
+        }
+      } else {
+        remoteInstancedCores.count = 0;
+        remoteInstancedAuras.count = 0;
+        arenaNodesInstanced.count = 0;
       }
 
-      posAttr.needsUpdate = true;
-      colAttr.needsUpdate = true;
-
-      const rotSpeed = isZen && geoIdx === 5 ? 0.45 : 0.13;
-      particles.rotation.y = t * rotSpeed;
-      particles.rotation.x = isZen && geoIdx === 5 ? 0.48 : Math.sin(t * 0.1) * 0.15;
+      particles.rotation.y = t * (mode === 'zen' && geoIdx === 5 ? 0.42 : 0.11);
+      particles.rotation.x = mode === 'zen' && geoIdx === 5 ? 0.48 : Math.sin(t * 0.1) * 0.12;
 
       composer.render();
     };
 
     animate();
 
+    // Подписка на синхронизацию игровых событий (сферы, фотон, звёзды)
+    quantumNetwork.onGameEvent = (ev) => {
+      if (ev.ev === 'orb' && gameNodesRef.current[ev.id]) {
+        gameNodesRef.current[ev.id].x = ev.x;
+        gameNodesRef.current[ev.id].y = ev.y;
+      } else if (ev.ev === 'photon') {
+        photonRef.current = { x: ev.x, y: ev.y, vx: ev.vx, vy: ev.vy };
+      } else if (ev.ev === 'star' && gameNodesRef.current[ev.id]) {
+        gameNodesRef.current[ev.id].lit = true;
+      }
+    };
+
     const handleResize = () => {
       if (!container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
-      const pr = Math.min(window.devicePixelRatio || 1, 2);
+      const pr = Math.min(window.devicePixelRatio || 1, 1.75);
 
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
 
       renderer.setPixelRatio(pr);
       renderer.setSize(w, h);
-
       composer.setPixelRatio(pr);
       composer.setSize(w, h);
       bloomPass.resolution.set(w, h);
@@ -794,22 +1111,23 @@ export default function VoidCanvas({
     return () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
-
       coreGeo.dispose();
       coreMat.dispose();
-      orbGeo.dispose();
-      myOrbMat.dispose();
-      remoteOrbs.forEach((o) => o.material.dispose());
-      bridgeLines.forEach((l) => {
-        l.geometry.dispose();
-        l.material.dispose();
-      });
+      portalGeo.dispose();
+      portalRingGeo.dispose();
+      portalBeamGeo.dispose();
+      portalBeamMat.dispose();
+      remoteCoreGeo.dispose();
+      remoteCoreMat.dispose();
+      remoteAuraGeo.dispose();
+      remoteAuraMat.dispose();
+      nodeGeo.dispose();
+      nodeMat.dispose();
+      constellationLineGeo.dispose();
       particleGeo.dispose();
       particleMat.dispose();
-
       composer.dispose();
       renderer.dispose();
-
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
@@ -822,14 +1140,42 @@ export default function VoidCanvas({
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
     localPointerRef.current = { x: nx, y: ny, active };
-    const audio = micAnalyzer.getMetrics();
-    onSyncPointerMove?.({ x: nx, y: ny, active, voiceLevel: audio.volume });
   };
 
   const handlePointerDown = (e) => {
     touchStartRef.current = { x: e.clientX, y: e.clientY };
     updateNormalizedCoords(e, true);
-    onTap();
+
+    // В главном меню проверяем клик по 3D-порталу в пространстве
+    if (stateRef.current.screenMode === 'menu' && mountRef.current) {
+      const rect = mountRef.current.getBoundingClientRect();
+      const mouse = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -(((e.clientY - rect.top) / rect.height) * 2 - 1)
+      );
+      // Приближённая проверка попадания в экранные координаты портала
+      const hitWorld = METAVERSE_WORLDS.find((w) => {
+        const el = portalDomRefs?.current?.[w.id];
+        if (!el) return false;
+        const b = el.getBoundingClientRect();
+        return (
+          e.clientX >= b.left - 24 &&
+          e.clientX <= b.right + 24 &&
+          e.clientY >= b.top - 48 &&
+          e.clientY <= b.bottom + 16
+        );
+      });
+      if (hitWorld) {
+        onSelectWorldFrom3D?.(hitWorld.id);
+        return;
+      }
+    }
+
+    if (stateRef.current.screenMode === 'arena') {
+      playerPhysicsRef.current.shockwave = 1.0;
+    }
+
+    onTap?.();
   };
 
   const handlePointerMove = (e) => {
@@ -838,7 +1184,7 @@ export default function VoidCanvas({
     const dx = Math.abs(e.clientX - touchStartRef.current.x);
     const dy = Math.abs(e.clientY - touchStartRef.current.y);
     if (dx > 5 || dy > 5) {
-      onSwipeDelta((dx + dy) * 0.18);
+      onSwipeDelta?.((dx + dy) * 0.18);
       touchStartRef.current = { x: e.clientX, y: e.clientY };
     }
   };

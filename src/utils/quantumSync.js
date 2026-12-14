@@ -1,8 +1,9 @@
 import mqtt from 'mqtt';
 
 const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
-const GLOBAL_TOPIC = 'aether_void_global_pulse_v2';
-const ROOM_TOPIC_PREFIX = 'aether_void_room_v2/';
+const GLOBAL_PRESENCE_TOPIC = 'aether_metaverse_presence_v3';
+const MATCHMAKING_TOPIC = 'aether_metaverse_matchmaking_v3';
+const ROOM_TOPIC_PREFIX = 'aether_metaverse_room_v3/';
 
 const ICE_SERVERS = {
   iceServers: [
@@ -14,64 +15,68 @@ const ICE_SERVERS = {
 class QuantumNetworkEngine {
   constructor() {
     this.client = null;
-    this.peerId = 'node_' + Math.random().toString(36).substring(2, 9);
+    this.peerId = 'soul_' + Math.random().toString(36).substring(2, 9);
     this.isConnected = false;
 
-    // Глобальный эфир (Живой счетчик людей онлайн + волны)
-    this.onlinePeers = new Map();
-    this.onOnlineCountChange = null;
+    // Текущий мир пользователя (для живой статистики в главном меню)
+    this.currentWorld = 'menu'; // 'menu' | 'resonance' | 'pulse_ball' | 'constellation' | 'journey' | 'zen'
+    this.currentFormat = 'none'; // 'none' | '1v1' | '2v2' | 'mass'
+
+    // Живая карта присутствия всей метавселенной (peerId -> { ts, world, format })
+    this.onlineDirectory = new Map();
+    this.onStatsUpdate = null;
     this.onGlobalWave = null;
     this.presenceTimer = null;
 
-    // Комната 1-на-1 или до 5 человек (координаты + цвет фрактала + живой голос WebRTC)
-    this.roomId = null;
-    this.roomMode = '1v1'; // '1v1' (max 2) | 'group5' (max 5)
-    this.maxPeers = 2;
-    this.peersData = new Map(); // peerId -> { x, y, active, color, voiceLevel }
-    this.rtcConnections = new Map(); // peerId -> RTCPeerConnection
-    this.remoteAudios = new Map(); // peerId -> HTMLAudioElement
-    this.localVoiceStream = null;
-    this.isMicMuted = false;
+    // Каталог открытых публичных комнат для мгновенного матчмейкинга без ожидания
+    this.publicShards = new Map(); // roomId -> { roomId, game, format, count, maxPlayers, ts }
 
-    this.onRoomPeersUpdate = null;
+    // Активная игровая комната / арена
+    this.roomId = null;
+    this.gameType = null;
+    this.format = 'mass';
+    this.maxPlayers = 32;
+    this.myTeam = 0; // 0 = Свет (Индиго), 1 = Эфир (Бирюза)
+
+    // Хранилище игроков читается напрямую в 60FPS цикле без тормозов React!
+    this.peersMap = new Map(); // peerId -> { id, x, y, vx, vy, active, color, shapeId, auraId, anonCode, team, score, shockAt }
+    this.rtcConnections = new Map();
+    this.dataChannels = new Map(); // Unreliable UDP-like RTCDataChannel для 0-лаг физики
+    this.remoteAudios = new Map();
+    this.localVoiceStream = null;
+    this.isMicMuted = true;
+
+    this.onGameEvent = null;
+    this.onPeerCountChange = null;
     this.lastSentAt = 0;
   }
 
-  // Читаем параметр startapp при открытии ссылки (room_1v1_xxx или room_5_xxx)
-  getIncomingRoom() {
+  getIncomingInvite() {
     const tgParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param;
     const params = new URLSearchParams(window.location.search);
     const urlParam = params.get('tgWebAppStartParam') || params.get('startapp');
     const raw = tgParam || urlParam || '';
 
-    if (raw.startsWith('room_5_')) {
-      return { roomId: raw, mode: 'group5', maxPeers: 5 };
-    }
-    if (raw.startsWith('room_1v1_') || raw.startsWith('sync_')) {
-      return { roomId: raw, mode: '1v1', maxPeers: 2 };
+    // Формат: arena_<game>_<format>_<id>
+    if (raw.startsWith('arena_')) {
+      const parts = raw.split('_');
+      if (parts.length >= 4) {
+        const game = parts[1] === 'pulse' ? 'pulse_ball' : parts[1];
+        const format = parts[2];
+        return { roomId: raw, game, format };
+      }
     }
     return null;
   }
 
-  createRoom(mode = '1v1') {
-    const prefix = mode === 'group5' ? 'room_5_' : 'room_1v1_';
-    this.roomId = prefix + Math.random().toString(36).substring(2, 8);
-    this.roomMode = mode;
-    this.maxPeers = mode === 'group5' ? 5 : 2;
-    return this.roomId;
+  setActivityContext(world, format = 'none') {
+    this.currentWorld = world;
+    this.currentFormat = format;
+    this.broadcastPresence();
   }
 
-  getInviteLink(botUsername, appShortName = 'app') {
-    const room = this.roomId || this.createRoom(this.roomMode);
-    if (!botUsername || botUsername === 'YOUR_BOT_USERNAME') {
-      const base = window.location.origin + window.location.pathname;
-      return `${base}?startapp=${room}`;
-    }
-    return `https://t.me/${botUsername}/${appShortName}?startapp=${room}`;
-  }
-
-  initGlobalPulse({ onOnlineCountChange, onGlobalWave }) {
-    this.onOnlineCountChange = onOnlineCountChange;
+  initMetaverse({ onStatsUpdate, onGlobalWave }) {
+    this.onStatsUpdate = onStatsUpdate;
     this.onGlobalWave = onGlobalWave;
 
     if (this.client) return;
@@ -80,12 +85,13 @@ class QuantumNetworkEngine {
       clientId: this.peerId,
       clean: true,
       connectTimeout: 5000,
-      reconnectPeriod: 2500
+      reconnectPeriod: 2000
     });
 
     this.client.on('connect', () => {
       this.isConnected = true;
-      this.client.subscribe(GLOBAL_TOPIC, { qos: 0 });
+      this.client.subscribe(GLOBAL_PRESENCE_TOPIC, { qos: 0 });
+      this.client.subscribe(MATCHMAKING_TOPIC, { qos: 0 });
       this.broadcastPresence();
 
       if (this.roomId) {
@@ -96,10 +102,12 @@ class QuantumNetworkEngine {
     this.client.on('message', (topic, message) => {
       try {
         const data = JSON.parse(message.toString());
-        if (data.sender === this.peerId) return;
+        if (data.s === this.peerId || data.sender === this.peerId) return;
 
-        if (topic === GLOBAL_TOPIC) {
-          this.handleGlobalMessage(data);
+        if (topic === GLOBAL_PRESENCE_TOPIC) {
+          this.handlePresenceMessage(data);
+        } else if (topic === MATCHMAKING_TOPIC) {
+          this.handleMatchmakingMessage(data);
         } else if (this.roomId && topic === ROOM_TOPIC_PREFIX + this.roomId) {
           this.handleRoomMessage(data);
         }
@@ -108,174 +116,403 @@ class QuantumNetworkEngine {
 
     this.presenceTimer = setInterval(() => {
       this.broadcastPresence();
-      this.pruneInactivePeers();
-    }, 10000);
+      this.pruneStaleNodes();
+    }, 6000);
   }
 
   broadcastPresence() {
-    this.onlinePeers.set(this.peerId, Date.now());
-    this.emitOnlineCount();
+    this.onlineDirectory.set(this.peerId, {
+      ts: Date.now(),
+      world: this.currentWorld,
+      format: this.currentFormat
+    });
+    this.emitMetaverseStats();
 
     if (!this.client || !this.isConnected) return;
     this.client.publish(
-      GLOBAL_TOPIC,
-      JSON.stringify({ type: 'presence', sender: this.peerId }),
+      GLOBAL_PRESENCE_TOPIC,
+      JSON.stringify({
+        t: 'p',
+        s: this.peerId,
+        w: this.currentWorld,
+        f: this.currentFormat
+      }),
       { qos: 0, retain: false }
     );
+
+    // Если мы находимся в публичной арене со свободными местами — объявляем её в матчмейкинг
+    if (this.roomId && this.roomId.includes('_pub_')) {
+      const currentPlayers = this.peersMap.size + 1;
+      if (currentPlayers < this.maxPlayers) {
+        this.client.publish(
+          MATCHMAKING_TOPIC,
+          JSON.stringify({
+            s: this.peerId,
+            roomId: this.roomId,
+            game: this.gameType,
+            format: this.format,
+            count: currentPlayers,
+            maxPlayers: this.maxPlayers
+          }),
+          { qos: 0, retain: false }
+        );
+      }
+    }
   }
 
   sendGlobalWave(colorHex = '#818cf8') {
     if (!this.client || !this.isConnected) return;
     this.client.publish(
-      GLOBAL_TOPIC,
-      JSON.stringify({ type: 'wave', color: colorHex, sender: this.peerId }),
+      GLOBAL_PRESENCE_TOPIC,
+      JSON.stringify({ t: 'wave', s: this.peerId, c: colorHex }),
       { qos: 0, retain: false }
     );
   }
 
-  handleGlobalMessage(data) {
-    this.onlinePeers.set(data.sender, Date.now());
-    this.emitOnlineCount();
+  handlePresenceMessage(data) {
+    const sender = data.s;
+    this.onlineDirectory.set(sender, {
+      ts: Date.now(),
+      world: data.w || 'menu',
+      format: data.f || 'none'
+    });
+    this.emitMetaverseStats();
 
-    if (data.type === 'wave') {
+    if (data.t === 'wave') {
       this.onGlobalWave?.(data);
     }
   }
 
-  pruneInactivePeers() {
+  handleMatchmakingMessage(data) {
+    if (!data.roomId || !data.game || !data.format) return;
+    if (data.count < data.maxPlayers) {
+      this.publicShards.set(data.roomId, {
+        ...data,
+        ts: Date.now()
+      });
+    } else {
+      this.publicShards.delete(data.roomId);
+    }
+  }
+
+  pruneStaleNodes() {
     const now = Date.now();
-    for (const [id, lastSeen] of this.onlinePeers.entries()) {
-      if (id !== this.peerId && now - lastSeen > 28000) {
-        this.onlinePeers.delete(id);
+    for (const [id, info] of this.onlineDirectory.entries()) {
+      if (id !== this.peerId && now - info.ts > 20000) {
+        this.onlineDirectory.delete(id);
       }
     }
-    this.emitOnlineCount();
+    for (const [rId, shard] of this.publicShards.entries()) {
+      if (now - shard.ts > 15000) {
+        this.publicShards.delete(rId);
+      }
+    }
+    // Удаляем зависших игроков из арены
+    let changed = false;
+    for (const [pId, peer] of this.peersMap.entries()) {
+      if (now - peer.lastSeen > 14000) {
+        this.removePeer(pId);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.onPeerCountChange?.(this.peersMap.size + 1);
+    }
+    this.emitMetaverseStats();
   }
 
-  emitOnlineCount() {
-    this.onOnlineCountChange?.(Math.max(1, this.onlinePeers.size));
+  emitMetaverseStats() {
+    const stats = {
+      total: Math.max(1, this.onlineDirectory.size),
+      byWorld: {
+        menu: 0,
+        resonance: 0,
+        pulse_ball: 0,
+        constellation: 0,
+        journey: 0,
+        zen: 0
+      },
+      byFormat: {
+        '1v1': 0,
+        '2v2': 0,
+        mass: 0
+      }
+    };
+
+    for (const info of this.onlineDirectory.values()) {
+      if (stats.byWorld[info.world] !== undefined) {
+        stats.byWorld[info.world] += 1;
+      }
+      if (stats.byFormat[info.format] !== undefined) {
+        stats.byFormat[info.format] += 1;
+      }
+    }
+
+    this.onStatsUpdate?.(stats);
   }
 
   // ============================================================================
-  // КОМНАТЫ 1-НА-1 И ДО 5 ЧЕЛОВЕК (ФРАКТАЛЫ + ГОЛОСОВОЙ ЭФИР WEBRTC)
+  // МГНОВЕННЫЙ МАТЧМЕЙКИНГ: 1v1, 2v2 И МАССОВЫЙ ПОТОК (ВСЕ ВМЕСТЕ)
   // ============================================================================
-  async joinRoom(roomId, mode = '1v1', { enableVoice = true, onPeersUpdate } = {}) {
-    this.leaveRoom();
+  findOrCreateArena(game, format = 'mass', isPrivate = false) {
+    const maxMap = { '1v1': 2, '2v2': 4, mass: 32 };
+    const maxPlayers = maxMap[format] || 32;
+    const gameShort = game === 'pulse_ball' ? 'pulse' : game;
+
+    if (!isPrivate) {
+      const now = Date.now();
+      for (const shard of this.publicShards.values()) {
+        if (
+          shard.game === game &&
+          shard.format === format &&
+          shard.count < maxPlayers &&
+          now - shard.ts < 14000
+        ) {
+          return { roomId: shard.roomId, game, format, maxPlayers };
+        }
+      }
+    }
+
+    const visibility = isPrivate ? 'prv' : 'pub';
+    const rand = Math.random().toString(36).substring(2, 7);
+    const roomId = `arena_${gameShort}_${format}_${visibility}_${rand}`;
+    return { roomId, game, format, maxPlayers };
+  }
+
+  getInviteLink(botUsername, appShortName = 'app') {
+    const room = this.roomId || 'arena_resonance_mass_pub_main';
+    if (!botUsername || botUsername === 'YOUR_BOT_USERNAME') {
+      const base = window.location.origin + window.location.pathname;
+      return `${base}?startapp=${room}`;
+    }
+    return `https://t.me/${botUsername}/${appShortName}?startapp=${room}`;
+  }
+
+  async joinArena({ roomId, game, format, identity, onGameEvent, onPeerCountChange }) {
+    this.leaveArena();
+
+    const maxMap = { '1v1': 2, '2v2': 4, mass: 32 };
     this.roomId = roomId;
-    this.roomMode = mode;
-    this.maxPeers = mode === 'group5' ? 5 : 2;
-    this.onRoomPeersUpdate = onPeersUpdate;
+    this.gameType = game;
+    this.format = format;
+    this.maxPlayers = maxMap[format] || 32;
+    this.myTeam = Math.floor(Math.random() * 2);
+    this.onGameEvent = onGameEvent;
+    this.onPeerCountChange = onPeerCountChange;
 
-    if (enableVoice && navigator.mediaDevices?.getUserMedia) {
-      try {
-        this.localVoiceStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          },
-          video: false
-        });
-        this.isMicMuted = false;
-      } catch (_) {
-        this.localVoiceStream = null;
-      }
-    }
+    this.setActivityContext(game, format);
 
     if (this.client && this.isConnected) {
       this.subscribeToCurrentRoom();
     }
+    this.onPeerCountChange?.(1);
   }
 
   subscribeToCurrentRoom() {
     if (!this.client || !this.isConnected || !this.roomId) return;
     const topic = ROOM_TOPIC_PREFIX + this.roomId;
     this.client.subscribe(topic, { qos: 0 });
-    this.publishRoom({ type: 'join', x: 0, y: 0, active: false }, true);
+    this.publishRoom({ t: 'join', team: this.myTeam }, true);
   }
 
-  toggleRoomMicMute() {
-    this.isMicMuted = !this.isMicMuted;
+  // Опциональный голосовой чат в арене (включается только по кнопке пользователя)
+  async toggleArenaVoice() {
     if (this.localVoiceStream) {
-      this.localVoiceStream.getAudioTracks().forEach((track) => {
-        track.enabled = !this.isMicMuted;
+      this.isMicMuted = !this.isMicMuted;
+      this.localVoiceStream.getAudioTracks().forEach((tr) => {
+        tr.enabled = !this.isMicMuted;
+      });
+      return !this.isMicMuted;
+    }
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) return false;
+      this.localVoiceStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: false
+      });
+      this.isMicMuted = false;
+
+      // Переподключаем WebRTC с аудиодорожкой для текущих участников (до 6 чел.)
+      for (const peerId of this.peersMap.keys()) {
+        if (this.rtcConnections.size < 6) {
+          this.closePeerRtc(peerId);
+          await this.setupWebRTC(peerId, true);
+        }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Отправка позиции игрока (30 Гц через WebRTC DataChannel с фоллбеком на MQTT)
+  sendPlayerState(state, force = false) {
+    if (!this.roomId) return;
+    const now = performance.now();
+    if (!force && now - this.lastSentAt < 33) return;
+    this.lastSentAt = now;
+
+    const compactPacket = JSON.stringify({
+      t: 's',
+      s: this.peerId,
+      x: Math.round(state.x * 1000) / 1000,
+      y: Math.round(state.y * 1000) / 1000,
+      a: state.active ? 1 : 0,
+      c: state.color,
+      sh: state.shapeId,
+      au: state.auraId,
+      cd: state.anonCode,
+      tm: this.myTeam,
+      sc: state.score || 0
+    });
+
+    // 1. Прямой P2P канал (нулевая задержка, без брокера)
+    let sentViaRtc = false;
+    for (const dc of this.dataChannels.values()) {
+      if (dc.readyState === 'open') {
+        try {
+          dc.send(compactPacket);
+          sentViaRtc = true;
+        } catch (_) {}
+      }
+    }
+
+    // 2. MQTT канал (для новых участников или массового режима > 6 игроков)
+    if ((!sentViaRtc || this.peersMap.size >= 5) && this.client && this.isConnected) {
+      this.client.publish(ROOM_TOPIC_PREFIX + this.roomId, compactPacket, {
+        qos: 0,
+        retain: false
       });
     }
-    return this.isMicMuted;
   }
 
-  sendRoomState(payload, force = false) {
-    this.publishRoom({ type: 'state', ...payload }, force);
+  // Отправка игрового события (ударная волна, взятие сферы, гол фотона, зажжение звезды)
+  sendGameEvent(eventPayload) {
+    if (!this.roomId) return;
+    const packet = JSON.stringify({
+      t: 'ev',
+      s: this.peerId,
+      ...eventPayload
+    });
+
+    for (const dc of this.dataChannels.values()) {
+      if (dc.readyState === 'open') {
+        try {
+          dc.send(packet);
+        } catch (_) {}
+      }
+    }
+
+    if (this.client && this.isConnected) {
+      this.client.publish(ROOM_TOPIC_PREFIX + this.roomId, packet, {
+        qos: 0,
+        retain: false
+      });
+    }
   }
 
   publishRoom(payload, force = false) {
     if (!this.client || !this.isConnected || !this.roomId) return;
-    const now = performance.now();
-    if (!force && payload.type === 'state' && now - this.lastSentAt < 45) {
-      return;
-    }
-    this.lastSentAt = now;
-
     const topic = ROOM_TOPIC_PREFIX + this.roomId;
-    this.client.publish(topic, JSON.stringify({ ...payload, sender: this.peerId }), {
+    this.client.publish(topic, JSON.stringify({ ...payload, s: this.peerId }), {
       qos: 0,
       retain: false
     });
   }
 
   async handleRoomMessage(data) {
-    const remoteId = data.sender;
+    const remoteId = data.s;
+    if (!remoteId || remoteId === this.peerId) return;
     if (data.target && data.target !== this.peerId) return;
 
-    // Ограничение вместимости комнаты (до 2 в 1v1 или до 5 в групповой комнате)
-    if (!this.peersData.has(remoteId) && this.peersData.size >= this.maxPeers - 1) {
+    if (!this.peersMap.has(remoteId) && this.peersMap.size >= this.maxPlayers - 1) {
       return;
     }
 
-    if (data.type === 'join') {
-      this.registerPeer(remoteId, data);
-      this.publishRoom({ type: 'welcome', target: remoteId }, true);
-      await this.setupWebRTC(remoteId, true);
-    } else if (data.type === 'welcome') {
-      this.registerPeer(remoteId, data);
-      await this.setupWebRTC(remoteId, false);
-    } else if (data.type === 'state') {
-      this.registerPeer(remoteId, data);
-    } else if (data.type === 'leave') {
+    if (data.t === 'join') {
+      this.upsertPeer(remoteId, data);
+      // Балансировка команд в 2v2
+      if (this.format === '2v2') {
+        const team0 = Array.from(this.peersMap.values()).filter((p) => p.team === 0).length + (this.myTeam === 0 ? 1 : 0);
+        const team1 = Array.from(this.peersMap.values()).filter((p) => p.team === 1).length + (this.myTeam === 1 ? 1 : 0);
+        const assignedTeam = team0 <= team1 ? 0 : 1;
+        this.publishRoom({ t: 'welcome', target: remoteId, assignedTeam }, true);
+      } else {
+        this.publishRoom({ t: 'welcome', target: remoteId }, true);
+      }
+      if (this.peersMap.size <= 6) {
+        await this.setupWebRTC(remoteId, true);
+      }
+    } else if (data.t === 'welcome') {
+      if (typeof data.assignedTeam === 'number') {
+        this.myTeam = data.assignedTeam;
+      }
+      this.upsertPeer(remoteId, data);
+      if (this.peersMap.size <= 6) {
+        await this.setupWebRTC(remoteId, false);
+      }
+    } else if (data.t === 's') {
+      this.upsertPeer(remoteId, data);
+    } else if (data.t === 'ev') {
+      this.onGameEvent?.(data);
+    } else if (data.t === 'leave') {
       this.removePeer(remoteId);
-    } else if (data.type === 'rtc_offer') {
+    } else if (data.t === 'rtc_offer') {
       await this.handleRtcOffer(remoteId, data.sdp);
-    } else if (data.type === 'rtc_answer') {
+    } else if (data.t === 'rtc_answer') {
       await this.handleRtcAnswer(remoteId, data.sdp);
-    } else if (data.type === 'rtc_ice') {
+    } else if (data.t === 'rtc_ice') {
       await this.handleRtcIce(remoteId, data.candidate);
     }
   }
 
-  registerPeer(remoteId, data) {
-    const existing = this.peersData.get(remoteId) || {
+  upsertPeer(remoteId, data) {
+    const isNew = !this.peersMap.has(remoteId);
+    const prev = this.peersMap.get(remoteId) || {
       id: remoteId,
-      x: 0.5,
+      x: 0,
       y: 0,
+      targetX: 0,
+      targetY: 0,
       active: false,
       color: '#38bdf8',
-      voiceLevel: 0
+      shapeId: 0,
+      auraId: 0,
+      anonCode: 'SOUL-000',
+      team: 1,
+      score: 0,
+      lastSeen: Date.now()
     };
 
-    this.peersData.set(remoteId, {
-      ...existing,
-      x: typeof data.x === 'number' ? data.x : existing.x,
-      y: typeof data.y === 'number' ? data.y : existing.y,
-      active: typeof data.active === 'boolean' ? data.active : existing.active,
-      color: data.color || existing.color,
-      voiceLevel: typeof data.voiceLevel === 'number' ? data.voiceLevel : existing.voiceLevel
-    });
+    if (typeof data.x === 'number') prev.targetX = data.x;
+    if (typeof data.y === 'number') prev.targetY = data.y;
+    if (isNew && typeof data.x === 'number') {
+      prev.x = data.x;
+      prev.y = data.y;
+    }
+    if (typeof data.a === 'number') prev.active = data.a === 1;
+    if (data.c) prev.color = data.c;
+    if (typeof data.sh === 'number') prev.shapeId = data.sh;
+    if (typeof data.au === 'number') prev.auraId = data.au;
+    if (data.cd) prev.anonCode = data.cd;
+    if (typeof data.tm === 'number') prev.team = data.tm;
+    if (typeof data.sc === 'number') prev.score = data.sc;
+    prev.lastSeen = Date.now();
 
-    this.onRoomPeersUpdate?.(Array.from(this.peersData.values()));
+    this.peersMap.set(remoteId, prev);
+
+    if (isNew) {
+      this.onPeerCountChange?.(this.peersMap.size + 1);
+    }
   }
 
-  removePeer(remoteId) {
-    this.peersData.delete(remoteId);
+  closePeerRtc(remoteId) {
+    const dc = this.dataChannels.get(remoteId);
+    if (dc) {
+      dc.close();
+      this.dataChannels.delete(remoteId);
+    }
     const pc = this.rtcConnections.get(remoteId);
     if (pc) {
       pc.close();
@@ -286,7 +523,26 @@ class QuantumNetworkEngine {
       audio.srcObject = null;
       this.remoteAudios.delete(remoteId);
     }
-    this.onRoomPeersUpdate?.(Array.from(this.peersData.values()));
+  }
+
+  removePeer(remoteId) {
+    this.peersMap.delete(remoteId);
+    this.closePeerRtc(remoteId);
+    this.onPeerCountChange?.(this.peersMap.size + 1);
+  }
+
+  bindDataChannel(remoteId, dc) {
+    this.dataChannels.set(remoteId, dc);
+    dc.onmessage = (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data.t === 's') this.upsertPeer(remoteId, data);
+        else if (data.t === 'ev') this.onGameEvent?.(data);
+      } catch (_) {}
+    };
+    dc.onclose = () => {
+      this.dataChannels.delete(remoteId);
+    };
   }
 
   async setupWebRTC(remoteId, isInitiator) {
@@ -296,21 +552,31 @@ class QuantumNetworkEngine {
     this.rtcConnections.set(remoteId, pc);
 
     if (this.localVoiceStream) {
-      this.localVoiceStream.getTracks().forEach((track) => {
-        pc.addTrack(track, this.localVoiceStream);
+      this.localVoiceStream.getTracks().forEach((tr) => {
+        pc.addTrack(tr, this.localVoiceStream);
       });
     }
 
-    pc.onicecandidate = (event) => {
-      if (event.candidate) {
-        this.publishRoom(
-          { type: 'rtc_ice', target: remoteId, candidate: event.candidate },
-          true
-        );
+    if (isInitiator) {
+      // Unreliable UDP-подобный канал без повторных передач -> абсолютное отсутствие фризов
+      const dc = pc.createDataChannel('astral_fast', {
+        ordered: false,
+        maxRetransmits: 0
+      });
+      this.bindDataChannel(remoteId, dc);
+    } else {
+      pc.ondatachannel = (ev) => {
+        this.bindDataChannel(remoteId, ev.channel);
+      };
+    }
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) {
+        this.publishRoom({ t: 'rtc_ice', target: remoteId, candidate: ev.candidate }, true);
       }
     };
 
-    pc.ontrack = (event) => {
+    pc.ontrack = (ev) => {
       let audio = this.remoteAudios.get(remoteId);
       if (!audio) {
         audio = new Audio();
@@ -318,21 +584,15 @@ class QuantumNetworkEngine {
         audio.playsInline = true;
         this.remoteAudios.set(remoteId, audio);
       }
-      audio.srcObject = event.streams[0];
+      audio.srcObject = ev.streams[0];
       audio.play().catch(() => {});
-    };
-
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        this.removePeer(remoteId);
-      }
     };
 
     if (isInitiator) {
       try {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        this.publishRoom({ type: 'rtc_offer', target: remoteId, sdp: pc.localDescription }, true);
+        this.publishRoom({ t: 'rtc_offer', target: remoteId, sdp: pc.localDescription }, true);
       } catch (_) {}
     }
   }
@@ -348,7 +608,7 @@ class QuantumNetworkEngine {
       await pc.setRemoteDescription(new RTCSessionDescription(sdp));
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      this.publishRoom({ type: 'rtc_answer', target: remoteId, sdp: pc.localDescription }, true);
+      this.publishRoom({ t: 'rtc_answer', target: remoteId, sdp: pc.localDescription }, true);
     } catch (_) {}
   }
 
@@ -368,35 +628,31 @@ class QuantumNetworkEngine {
     } catch (_) {}
   }
 
-  leaveRoom() {
+  leaveArena() {
     if (this.roomId) {
-      this.publishRoom({ type: 'leave' }, true);
+      this.publishRoom({ t: 'leave' }, true);
       if (this.client && this.isConnected) {
         this.client.unsubscribe(ROOM_TOPIC_PREFIX + this.roomId);
       }
     }
     this.roomId = null;
-    this.peersData.clear();
+    this.gameType = null;
 
-    for (const pc of this.rtcConnections.values()) {
-      pc.close();
+    for (const peerId of Array.from(this.peersMap.keys())) {
+      this.closePeerRtc(peerId);
     }
-    this.rtcConnections.clear();
-
-    for (const audio of this.remoteAudios.values()) {
-      audio.srcObject = null;
-    }
-    this.remoteAudios.clear();
+    this.peersMap.clear();
 
     if (this.localVoiceStream) {
-      this.localVoiceStream.getTracks().forEach((t) => t.stop());
+      this.localVoiceStream.getTracks().forEach((tr) => tr.stop());
       this.localVoiceStream = null;
     }
-    this.onRoomPeersUpdate?.([]);
+    this.isMicMuted = true;
+    this.onPeerCountChange?.(1);
   }
 
   disconnectAll() {
-    this.leaveRoom();
+    this.leaveArena();
     if (this.presenceTimer) {
       clearInterval(this.presenceTimer);
       this.presenceTimer = null;

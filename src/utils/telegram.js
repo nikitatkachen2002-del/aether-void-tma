@@ -35,9 +35,9 @@ export const saveProgress = (data) => {
   try {
     const tg = getTg();
     if (tg?.CloudStorage) {
-      tg.CloudStorage.setItem('aether_state_v2', payload);
+      tg.CloudStorage.setItem('aether_state_v3', payload);
     }
-    localStorage.setItem('aether_state_v2', payload);
+    localStorage.setItem('aether_state_v3', payload);
   } catch (_) {}
 };
 
@@ -45,19 +45,19 @@ export const loadProgress = (callback) => {
   try {
     const tg = getTg();
     if (tg?.CloudStorage) {
-      tg.CloudStorage.getItem('aether_state_v2', (err, val) => {
+      tg.CloudStorage.getItem('aether_state_v3', (err, val) => {
         if (!err && val) {
           try {
             callback(JSON.parse(val));
             return;
           } catch (_) {}
         }
-        const local = localStorage.getItem('aether_state_v2');
+        const local = localStorage.getItem('aether_state_v3');
         if (local) callback(JSON.parse(local));
       });
       return;
     }
-    const local = localStorage.getItem('aether_state_v2');
+    const local = localStorage.getItem('aether_state_v3');
     if (local) callback(JSON.parse(local));
   } catch (_) {}
 };

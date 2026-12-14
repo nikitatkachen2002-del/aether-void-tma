@@ -24,11 +24,9 @@ export default function ArtifactModal({
       out.height = 1920;
       const ctx = out.getContext('2d');
 
-      // 1. Космический фон
       ctx.fillStyle = '#040406';
       ctx.fillRect(0, 0, out.width, out.height);
 
-      // 2. Вставка живого 3D-фрактала с сохранением пропорций
       const scale = Math.max(out.width / sourceCanvas.width, out.height / sourceCanvas.height);
       const drawW = sourceCanvas.width * scale;
       const drawH = sourceCanvas.height * scale;
@@ -36,7 +34,6 @@ export default function ArtifactModal({
       const offsetY = (out.height - drawH) / 2 - 120;
       ctx.drawImage(sourceCanvas, offsetX, offsetY, drawW, drawH);
 
-      // 3. Мягкое виньетирование снизу для читаемости типографики
       const grad = ctx.createLinearGradient(0, 820, 0, 1920);
       grad.addColorStop(0, 'rgba(4, 4, 6, 0)');
       grad.addColorStop(0.45, 'rgba(4, 4, 6, 0.82)');
@@ -44,18 +41,15 @@ export default function ArtifactModal({
       ctx.fillStyle = grad;
       ctx.fillRect(0, 820, out.width, 1100);
 
-      // 4. Рамка артефакта
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.lineWidth = 2;
       ctx.strokeRect(48, 48, out.width - 96, out.height - 96);
 
-      // 5. Верхний бейдж
       ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
       ctx.font = '500 26px Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('AETHER // КАРТА СОЗНАНИЯ', out.width / 2, 128);
 
-      // 6. Сигил и Архетип
       ctx.fillStyle = palette.secondary;
       ctx.font = '400 84px serif';
       ctx.fillText(archetype.sigil, out.width / 2, 1220);
@@ -68,7 +62,6 @@ export default function ArtifactModal({
       ctx.font = '400 30px Inter, sans-serif';
       ctx.fillText(archetype.subtitle.toUpperCase(), out.width / 2, 1380);
 
-      // 7. Перенос описания архетипа по строкам
       ctx.fillStyle = 'rgba(244, 244, 246, 0.78)';
       ctx.font = '300 32px Inter, sans-serif';
       const words = archetype.description.split(' ');
@@ -86,7 +79,6 @@ export default function ArtifactModal({
       }
       ctx.fillText(line.trim(), out.width / 2, y);
 
-      // 8. Нижние метрики (Индекс Тишины + Частота)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
       ctx.beginPath();
       ctx.moveTo(120, 1690);
@@ -102,7 +94,7 @@ export default function ArtifactModal({
       const handle =
         BOT_USERNAME && BOT_USERNAME !== 'YOUR_BOT_USERNAME'
           ? `@${BOT_USERNAME}`
-          : 'AETHER QUANTUM VOID';
+          : 'AETHER ASTRAL METAVERSE';
       ctx.fillText(handle, out.width / 2, 1825);
 
       setCardUrl(out.toDataURL('image/png'));
@@ -126,7 +118,7 @@ export default function ArtifactModal({
       BOT_USERNAME && BOT_USERNAME !== 'YOUR_BOT_USERNAME'
         ? `https://t.me/${BOT_USERNAME}/${APP_SHORT_NAME}`
         : window.location.href;
-    const text = `Мой архетип в AETHER: «${archetype.title}» (Индекс Тишины ${silenceScore}%, ${frequencyHz} Гц). Узнай свой:`;
+    const text = `Мой архетип в AETHER: «${archetype.title}» (Индекс Тишины ${silenceScore}%, ${frequencyHz} Гц). Войди в метавселенную:`;
 
     try {
       if (cardUrl && navigator.canShare) {

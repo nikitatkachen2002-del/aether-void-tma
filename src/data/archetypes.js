@@ -39,14 +39,8 @@ export function calculateArchetype({ silenceScore, tapIntervals, swipeSmoothness
       ? tapIntervals.reduce((a, b) => a + b, 0) / tapIntervals.length
       : 450;
 
-  if (silenceScore >= 93) {
-    return ARCHETYPES[0]; // Архитектор Тишины
-  }
-  if (avgTapMs < 290 && silenceScore >= 72) {
-    return ARCHETYPES[1]; // Алхимик Формы
-  }
-  if (swipeSmoothness >= 60 && silenceScore >= 75) {
-    return ARCHETYPES[2]; // Хранитель Потока
-  }
-  return ARCHETYPES[3]; // Странник Горизонта
+  if (silenceScore >= 93) return ARCHETYPES[0];
+  if (avgTapMs < 290 && silenceScore >= 72) return ARCHETYPES[1];
+  if (swipeSmoothness >= 60 && silenceScore >= 75) return ARCHETYPES[2];
+  return ARCHETYPES[3];
 }

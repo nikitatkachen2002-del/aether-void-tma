@@ -33,7 +33,7 @@ class MicAnalyzer {
       this.analyser.fftSize = 256;
       this.analyser.smoothingTimeConstant = 0.8;
 
-      // ВАЖНО: Подключаем ТОЛЬКО к analyser, НЕ подключаем к ctx.destination (никакого звука в динамиках)
+      // Подключаем ТОЛЬКО к analyser, БЕЗ подключения к ctx.destination (полная тишина в динамиках)
       source.connect(this.analyser);
 
       this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
