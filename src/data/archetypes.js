@@ -1,46 +1,33 @@
 export const ARCHETYPES = [
   {
-    id: 'architect_silence',
-    title: 'Архитектор Тишины',
-    subtitle: 'Высокая когерентность наблюдателя',
-    description:
-      'Ты способен удерживать внутреннее пространство неподвижным даже посреди шторма. Твоё сознание не сливается с шумом форм — оно управляет им из точки покоя.',
-    sigil: '◈'
+    id: 'architect',
+    name: 'Архитектор Тишины',
+    sigil: '◈',
+    desc: 'Твоё сознание сохраняет кристальную неподвижность даже в потоке хаоса. Ты видишь структуру за иллюзией формы.'
   },
   {
-    id: 'alchemist_form',
-    title: 'Алхимик Формы',
-    subtitle: 'Высокая кинетическая воля',
-    description:
-      'Ты познаёшь реальность через прямое действие и трансформацию. Твой импульс расщепляет застывшие структуры, превращая плотную материю в чистую энергию.',
-    sigil: '❖'
+    id: 'alchemist',
+    name: 'Алхимик Формы',
+    sigil: '❖',
+    desc: 'Ты легко трансформируешь материю импульсом внимания. Каждое твоё действие рождает новый вектор реальности.'
   },
   {
-    id: 'keeper_flow',
-    title: 'Хранитель Потока',
-    subtitle: 'Баланс дуальности и ритма',
-    description:
-      'Ты тонко чувствуешь границу между действием и созерцанием. Для тебя свет и пустота — не противоположности, а единое дыхание Вселенной.',
-    sigil: '❂'
+    id: 'keeper',
+    name: 'Хранитель Потока',
+    sigil: '◎',
+    desc: 'Твои движения непрерывны и гармоничны. Ты чувствуешь ритм поля и соединяешь полярности без сопротивления.'
   },
   {
-    id: 'wanderer_edge',
-    title: 'Странник Горизонта',
-    subtitle: 'Исследователь квантовой границы',
-    description:
-      'Твой ум постоянно тестирует пределы возможного. Даже когда контроль сопротивляется, ты возвращаешься в центр и находишь выход за пределы привычного.',
-    sigil: '✦'
+    id: 'wanderer',
+    name: 'Странник Горизонта',
+    sigil: '✦',
+    desc: 'Ты исследуешь границы известного. Твоя энергия пульсирует на стыке миров, притягивая новые созвездия.'
   }
 ];
 
-export function calculateArchetype({ silenceScore, tapIntervals, swipeSmoothness }) {
-  const avgTapMs =
-    tapIntervals.length > 0
-      ? tapIntervals.reduce((a, b) => a + b, 0) / tapIntervals.length
-      : 450;
-
-  if (silenceScore >= 93) return ARCHETYPES[0];
-  if (avgTapMs < 290 && silenceScore >= 72) return ARCHETYPES[1];
-  if (swipeSmoothness >= 60 && silenceScore >= 75) return ARCHETYPES[2];
+export function computeArchetype({ silenceScore, tapAvgMs, swipeSmoothness }) {
+  if (silenceScore >= 93 && tapAvgMs > 320) return ARCHETYPES[0];
+  if (swipeSmoothness > 0.65 && silenceScore >= 80) return ARCHETYPES[2];
+  if (tapAvgMs <= 320) return ARCHETYPES[1];
   return ARCHETYPES[3];
 }

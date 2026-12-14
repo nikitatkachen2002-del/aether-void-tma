@@ -1,147 +1,138 @@
-import React from 'react';
-import { Play, Shield, Sparkles, Users, Zap } from 'lucide-react';
-import { METAVERSE_WORLDS, ARENA_FORMATS } from '../data/philosophy.js';
+import React, { useState } from 'react';
+import { Sparkles, Users, Gamepad2, Dices, Sliders, Volume2, VolumeX, UserCheck } from 'lucide-react';
+import { GAMES_CATALOG } from '../data/gamesCatalog';
+import { getPaletteById } from '../utils/identity';
 
 export default function MetaverseMenu({
-  stats,
-  selectedWorldId,
-  onSelectWorld,
-  selectedFormat,
-  onSelectFormat,
-  anonIdentity,
-  palette,
+  onlineStats,
+  identity,
+  soundOn,
+  onToggleSound,
   onOpenIdentity,
-  onLaunchWorld,
-  portalDomRefs
+  onOpenZen,
+  onStartAether,
+  onSelectGame
 }) {
-  const activeWorld =
-    METAVERSE_WORLDS.find((w) => w.id === selectedWorldId) || METAVERSE_WORLDS[0];
-  const isArenaWorld = ['resonance', 'pulse_ball', 'constellation'].includes(activeWorld.id);
+  const [tab, setTab] = useState('arcade');
+  const pal = getPaletteById(identity.paletteId);
+
+  const filteredGames = GAMES_CATALOG.filter((g) => g.category === tab);
+  const featuredPortals = GAMES_CATALOG.slice(0, 4);
 
   return (
-    <>
-      {/* 3D-привязанные голографические метки порталов прямо в пространстве (обновляются на 60 FPS без React ре-рендеров) */}
-      <div className="astral-portals-overlay">
-        {METAVERSE_WORLDS.map((world) => {
-          const count = stats.byWorld[world.id] || 0;
-          const isSelected = world.id === activeWorld.id;
+    <div className="metaverse-overlay">
+      {/* Top Astral Telemetry Bar */}
+      <div className="top-bar interactive">
+        <div className="layer-badge">
+          <span className="pulse-dot" />
+          <span>ЭФИР: {onlineStats.total || 1} В ПОЛЕ</span>
+        </div>
+
+        <div className="top-actions">
+          <button
+            className="layer-badge"
+            onClick={onOpenIdentity}
+            style={{ borderColor: pal.secondary, cursor: 'pointer' }}
+            title="Анонимный профиль"
+          >
+            <UserCheck size={13} color={pal.secondary} />
+            <span>{identity.callsign}</span>
+          </button>
+          <button className="icon-btn" onClick={onOpenZen} title="Zen Песочница">
+            <Sliders size={15} />
+          </button>
+          <button className="sound-btn" onClick={onToggleSound} title="Звук">
+            {soundOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+          </button>
+        </div>
+      </div>
+
+      {/* Holographic Floating Portals over 3D Singularity */}
+      <div style={{ position: 'relative', flex: 1, pointerEvents: 'none' }}>
+        {featuredPortals.map((g, idx) => {
+          const coords = [
+            { left: '22%', top: '28%' },
+            { left: '78%', top: '28%' },
+            { left: '22%', top: '68%' },
+            { left: '78%', top: '68%' }
+          ][idx];
+          const count = onlineStats[`game_${g.id}`] || 0;
           return (
-            <div
-              key={world.id}
-              ref={(el) => {
-                if (portalDomRefs?.current) portalDomRefs.current[world.id] = el;
-              }}
-              className={`portal-node-badge ${isSelected ? 'selected' : ''}`}
-              onClick={() => onSelectWorld(world.id)}
+            <button
+              key={g.id}
+              className="portal-node"
+              style={{ left: coords.left, top: coords.top, borderColor: `${g.color}66` }}
+              onClick={() => onSelectGame(g)}
             >
-              <div className="portal-node-title" style={{ color: world.color }}>
-                {world.title}
-              </div>
-              <div className="portal-node-count">
-                <span className="live-dot" style={{ background: world.color }} />
-                {count} в потоке
-              </div>
-            </div>
+              <span className="portal-title">{g.icon} {g.shortName}</span>
+              <span className="portal-online">
+                <span className="pulse-dot" style={{ width: 5, height: 5 }} />
+                {count} в игре
+              </span>
+            </button>
           );
         })}
       </div>
 
-      {/* Нижняя стеклянная консоль управления Астральной Метавселенной */}
-      <div className="bottom-card metaverse-console">
-        <div className="meta-top-strip">
-          <button className="anon-pill" onClick={onOpenIdentity}>
-            <span
-              className="anon-dot"
-              style={{ background: `linear-gradient(135deg, ${palette.primary}, ${palette.secondary})` }}
-            />
-            <Shield size={12} />
-            <span>{anonIdentity.anonCode}</span>
-            <span className="anon-edit-tag">Аноним</span>
-          </button>
-
-          <div className="format-counters">
-            <span>1v1: {stats.byFormat['1v1'] || 0}</span>
-            <span>2v2: {stats.byFormat['2v2'] || 0}</span>
-            <span>Поток: {stats.byFormat.mass || 0}</span>
-          </div>
-        </div>
-
-        {/* Горизонтальный выбор миров / игр */}
-        <div className="zen-row" style={{ marginTop: '10px' }}>
-          {METAVERSE_WORLDS.map((w) => {
-            const count = stats.byWorld[w.id] || 0;
-            return (
-              <button
-                key={w.id}
-                className={`zen-pill ${w.id === activeWorld.id ? 'selected' : ''}`}
-                onClick={() => onSelectWorld(w.id)}
-              >
-                {w.title} ({count})
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="world-detail-box">
-          <div className="world-detail-head">
-            <span className="archetype-tag" style={{ color: activeWorld.color }}>
-              {activeWorld.code} • СЕЙЧАС В МИРЕ: {stats.byWorld[activeWorld.id] || 0}
-            </span>
-          </div>
-          <div className="philosophy-title" style={{ fontSize: '23px', marginBottom: '4px' }}>
-            {activeWorld.title}
-          </div>
-          <p className="philosophy-text" style={{ marginBottom: '10px', fontSize: '12.5px' }}>
-            {activeWorld.rules}
-          </p>
-
-          {/* Селектор формата для совместных игр: 1 на 1, 2 на 2, Все вместе (без лимита) */}
-          {isArenaWorld && (
-            <div className="format-selector-grid">
-              {ARENA_FORMATS.map((fmt) => (
-                <button
-                  key={fmt.id}
-                  className={`format-card ${selectedFormat === fmt.id ? 'selected' : ''}`}
-                  onClick={() => onSelectFormat(fmt.id)}
-                >
-                  <div className="format-title">
-                    <Users size={12} /> {fmt.label}
-                  </div>
-                  <div className="format-sub">{fmt.desc}</div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="btn-grid-2">
+      {/* Bottom Projection Console */}
+      <div className="menu-console interactive">
+        <div className="tab-row">
           <button
-            className="primary-btn sync-btn"
-            onClick={() => onLaunchWorld(activeWorld.id, selectedFormat, false)}
+            className={`tab-btn ${tab === 'arcade' ? 'active' : ''}`}
+            onClick={() => setTab('arcade')}
           >
-            <span className="btn-inner">
-              <Zap size={14} /> {isArenaWorld ? `Войти (${selectedFormat === 'mass' ? 'Все вместе' : selectedFormat})` : 'Открыть мир'}
-            </span>
+            <Gamepad2 size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+            Аркады (5)
           </button>
-
-          {isArenaWorld ? (
-            <button
-              className="primary-btn"
-              onClick={() => onLaunchWorld(activeWorld.id, selectedFormat, true)}
-            >
-              <span className="btn-inner">
-                <Sparkles size={14} /> Приватная комната
-              </span>
-            </button>
-          ) : (
-            <button className="primary-btn" onClick={onOpenIdentity}>
-              <span className="btn-inner">
-                <Play size={14} /> Настроить облик
-              </span>
-            </button>
-          )}
+          <button
+            className={`tab-btn ${tab === 'tabletop' ? 'active' : ''}`}
+            onClick={() => setTab('tabletop')}
+          >
+            <Dices size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+            Настольные (5)
+          </button>
+          <button
+            className={`tab-btn ${tab === 'aether' ? 'active' : ''}`}
+            onClick={() => setTab('aether')}
+          >
+            <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+            Путь AETHER
+          </button>
         </div>
+
+        {tab !== 'aether' ? (
+          <div className="games-grid">
+            {filteredGames.map((game) => {
+              const cnt = onlineStats[`game_${game.id}`] || 0;
+              return (
+                <button
+                  key={game.id}
+                  className="game-card"
+                  onClick={() => onSelectGame(game)}
+                >
+                  <div className="game-card-top">
+                    <span>{game.icon}</span>
+                    <span className="portal-online">
+                      <Users size={10} /> {cnt}
+                    </span>
+                  </div>
+                  <div className="game-card-name">{game.name}</div>
+                  <div className="game-card-meta">{game.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <p className="philosophy-text" style={{ margin: 0 }}>
+              Пройди 6 экзистенциальных слоёв: от расщепления материи до квантовой синхронизации двоих по ссылке.
+            </p>
+            <button className="primary-btn" onClick={onStartAether}>
+              <Sparkles size={15} /> Войти в Слой I // Материя
+            </button>
+          </div>
+        )}
       </div>
-    </>
+    </div>
   );
 }

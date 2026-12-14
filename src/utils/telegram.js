@@ -1,8 +1,6 @@
-const getTg = () => window.Telegram?.WebApp;
-
-export const initTelegram = () => {
-  const tg = getTg();
-  if (!tg) return;
+export function initTelegram() {
+  const tg = window.Telegram?.WebApp;
+  if (!tg) return null;
   try {
     tg.ready();
     tg.expand();
@@ -16,74 +14,45 @@ export const initTelegram = () => {
       tg.setBackgroundColor('#040406');
     }
   } catch (_) {}
-};
+  return tg;
+}
 
-export const hapticImpact = (style = 'light') => {
+export function hapticImpact(style = 'light') {
   try {
-    getTg()?.HapticFeedback?.impactOccurred(style);
+    window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.(style);
   } catch (_) {}
-};
+}
 
-export const hapticNotification = (type = 'success') => {
+export function hapticNotification(type = 'success') {
   try {
-    getTg()?.HapticFeedback?.notificationOccurred(type);
+    window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.(type);
   } catch (_) {}
-};
+}
 
-export const saveProgress = (data) => {
-  const payload = JSON.stringify({ ...data, ts: Date.now() });
+export function saveProgress(layer, silenceScore) {
   try {
-    const tg = getTg();
-    if (tg?.CloudStorage) {
-      tg.CloudStorage.setItem('aether_state_v3', payload);
-    }
-    localStorage.setItem('aether_state_v3', payload);
+    const payload = JSON.stringify({ layer, silenceScore, ts: Date.now() });
+    localStorage.setItem('aether_progress', payload);
+    window.Telegram?.WebApp?.CloudStorage?.setItem?.('aether_progress', payload);
   } catch (_) {}
-};
+}
 
-export const loadProgress = (callback) => {
-  try {
-    const tg = getTg();
-    if (tg?.CloudStorage) {
-      tg.CloudStorage.getItem('aether_state_v3', (err, val) => {
-        if (!err && val) {
-          try {
-            callback(JSON.parse(val));
-            return;
-          } catch (_) {}
-        }
-        const local = localStorage.getItem('aether_state_v3');
-        if (local) callback(JSON.parse(local));
-      });
-      return;
-    }
-    const local = localStorage.getItem('aether_state_v3');
-    if (local) callback(JSON.parse(local));
-  } catch (_) {}
-};
-
-export const addToHomeScreen = () => {
-  try {
-    const tg = getTg();
-    if (typeof tg?.addToHomeScreen === 'function') {
-      tg.addToHomeScreen();
-      return true;
-    }
-  } catch (_) {}
-  return false;
-};
-
-export const shareLinkToTelegram = (url, text) => {
-  const shareUrl =
-    'https://t.me/share/url?url=' +
-    encodeURIComponent(url) +
-    '&text=' +
-    encodeURIComponent(text);
-
-  const tg = getTg();
-  if (tg?.openTelegramLink) {
-    tg.openTelegramLink(shareUrl);
+export function openTelegramShare(url, text) {
+  const shareLink = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+  if (window.Telegram?.WebApp?.openTelegramLink) {
+    window.Telegram.WebApp.openTelegramLink(shareLink);
   } else {
-    window.open(shareUrl, '_blank');
+    window.open(shareLink, '_blank', 'noopener,noreferrer');
   }
-};
+}
+
+export function shareCanvasToStory(dataUrl, caption) {
+  const tg = window.Telegram?.WebApp;
+  if (tg && typeof tg.shareToStory === 'function') {
+    try {
+      tg.shareToStory(dataUrl, { text: caption });
+      return true;
+    } catch (_) {}
+  }
+  return false;
+}

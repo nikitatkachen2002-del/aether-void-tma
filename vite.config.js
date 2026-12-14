@@ -8,7 +8,7 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
-    minify: 'esbuild',
-    sourcemap: false
+    sourcemap: false,
+    chunkSizeWarningLimit: 1200
   }
 });

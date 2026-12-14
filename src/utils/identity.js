@@ -1,60 +1,46 @@
-// Анонимная астральная идентичность (без утечки имени или username из Telegram)
-import { FRACTAL_PALETTES } from '../data/philosophy.js';
+import { FRACTAL_PALETTES } from '../data/philosophy';
 
-export const CORE_SHAPES = [
-  { id: 0, name: 'Сфера Эфира', glyph: '●' },
-  { id: 1, name: 'Октаэдр', glyph: '◆' },
-  { id: 2, name: 'Звезда', glyph: '✦' },
-  { id: 3, name: 'Тор-Узел', glyph: '◎' }
+const SHAPES = [
+  { id: 'orb', name: 'Сфера Эфира', icon: '◉' },
+  { id: 'octa', name: 'Октаэдр', icon: '◈' },
+  { id: 'star', name: 'Звезда', icon: '✦' },
+  { id: 'torus', name: 'Тор-Узел', icon: '◎' }
 ];
 
-export const AURA_STYLES = [
-  { id: 0, name: 'Нимб', glyph: '◯' },
-  { id: 1, name: 'Двойной контур', glyph: '⊚' },
-  { id: 2, name: 'Резонанс', glyph: '◌' },
-  { id: 3, name: 'Сингулярность', glyph: '❂' }
-];
+const STORAGE_KEY = 'aether_anon_identity_v4';
 
-export const GLYPH_PREFIXES = ['ASTRAL', 'VOID', 'NODE', 'ECHO', 'FLUX', 'ZERO', 'ORION', 'SOUL'];
+export function generateCallsign() {
+  const prefixes = ['ASTRAL', 'VOID', 'QUANT', 'NEXUS', 'ETHER', 'NOVA', 'PULSE'];
+  const p = prefixes[Math.floor(Math.random() * prefixes.length)];
+  const n = Math.floor(100 + Math.random() * 900);
+  return `${p}-${n}`;
+}
 
-const STORAGE_KEY = 'aether_anon_identity_v3';
-
-export function getOrCreateAnonIdentity() {
+export function loadIdentity() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.anonCode) return parsed;
+      if (parsed?.callsign && parsed?.paletteId) return parsed;
     }
   } catch (_) {}
-
-  const prefix = GLYPH_PREFIXES[Math.floor(Math.random() * GLYPH_PREFIXES.length)];
-  const num = Math.floor(100 + Math.random() * 899);
-  const defaultIdentity = {
-    anonCode: `${prefix}-${num}`,
-    shapeId: Math.floor(Math.random() * CORE_SHAPES.length),
-    auraId: Math.floor(Math.random() * AURA_STYLES.length),
-    paletteId: FRACTAL_PALETTES[Math.floor(Math.random() * FRACTAL_PALETTES.length)].id,
-    sigil: '◈'
+  const fresh = {
+    callsign: generateCallsign(),
+    shapeId: 'orb',
+    paletteId: FRACTAL_PALETTES[0].id
   };
-
-  saveAnonIdentity(defaultIdentity);
-  return defaultIdentity;
+  saveIdentity(fresh);
+  return fresh;
 }
 
-export function saveAnonIdentity(identity) {
+export function saveIdentity(identity) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(identity));
-    if (window.Telegram?.WebApp?.CloudStorage) {
-      window.Telegram.WebApp.CloudStorage.setItem(STORAGE_KEY, JSON.stringify(identity));
-    }
   } catch (_) {}
 }
 
-export function regenerateAnonCode(current) {
-  const prefix = GLYPH_PREFIXES[Math.floor(Math.random() * GLYPH_PREFIXES.length)];
-  const num = Math.floor(100 + Math.random() * 899);
-  const updated = { ...current, anonCode: `${prefix}-${num}` };
-  saveAnonIdentity(updated);
-  return updated;
+export function getPaletteById(id) {
+  return FRACTAL_PALETTES.find((p) => p.id === id) || FRACTAL_PALETTES[0];
 }
+
+export { SHAPES };

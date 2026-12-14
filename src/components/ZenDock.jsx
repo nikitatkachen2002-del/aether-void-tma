@@ -1,115 +1,99 @@
 import React from 'react';
-import { Compass, Eye, EyeOff, Home, Mic, MicOff } from 'lucide-react';
-import { GEOMETRIES, FRACTAL_PALETTES, SOLFEGGIO_FREQS } from '../data/philosophy.js';
+import { EyeOff, Compass, X } from 'lucide-react';
+import { FRACTAL_PALETTES, GEOMETRIES, SOLFEGGIO_FREQS } from '../data/philosophy';
 
 export default function ZenDock({
-  geometryIdx,
-  onSelectGeometry,
-  palette,
-  onSelectPalette,
-  frequencyHz,
-  onSelectFrequency,
+  paletteId,
+  geometryId,
+  freqHz,
   entropy,
-  onChangeEntropy,
-  micActive,
-  onToggleMic,
   gyroEnabled,
+  onChangePalette,
+  onChangeGeometry,
+  onChangeFreq,
+  onChangeEntropy,
   onToggleGyro,
-  hudHidden,
-  onToggleHud,
-  onExitToMenu
+  onHideHud,
+  onClose
 }) {
-  if (hudHidden) {
-    return (
-      <button
-        className="sound-btn hud-restore-btn"
-        onClick={onToggleHud}
-        aria-label="Показать панель"
-      >
-        <Eye size={16} />
-      </button>
-    );
-  }
-
   return (
-    <div className="bottom-card zen-dock">
-      <div className="zen-header">
-        <span className="zen-title">АРХИТЕКТОР ПУСТОТЫ // ZEN</span>
-        <div className="zen-quick-icons">
-          <button
-            className={`chip-icon-btn ${micActive ? 'active' : ''}`}
-            onClick={onToggleMic}
-            title="Микрофон-визуализатор (без звука)"
-          >
-            {micActive ? <Mic size={14} /> : <MicOff size={14} />}
+    <div className="bottom-card interactive" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="top-bar">
+        <span style={{ fontSize: 13, fontWeight: 700 }}>ZEN ПЕСОЧНИЦА // АРХИТЕКТОР</span>
+        <div className="top-actions">
+          <button className={`icon-btn ${gyroEnabled ? 'active' : ''}`} onClick={onToggleGyro} title="Гироскоп">
+            <Compass size={15} />
           </button>
-          <button
-            className={`chip-icon-btn ${gyroEnabled ? 'active' : ''}`}
-            onClick={onToggleGyro}
-            title="Датчики устройства"
-          >
-            <Compass size={14} />
+          <button className="icon-btn" onClick={onHideHud} title="Скрыть интерфейс">
+            <EyeOff size={15} />
           </button>
-          <button className="chip-icon-btn" onClick={onToggleHud} title="Скрыть интерфейс">
-            <EyeOff size={14} />
+          <button className="icon-btn" onClick={onClose} title="Закрыть">
+            <X size={15} />
           </button>
         </div>
       </div>
 
-      <div className="zen-row">
-        {GEOMETRIES.map((g) => (
-          <button
-            key={g.id}
-            className={`zen-pill ${geometryIdx === g.id ? 'selected' : ''}`}
-            onClick={() => onSelectGeometry(g.id)}
-          >
-            {g.name}
-          </button>
-        ))}
+      <div>
+        <div style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 4 }}>Сакральная геометрия</div>
+        <div className="pill-row">
+          {GEOMETRIES.map((g) => (
+            <button
+              key={g.id}
+              className={`pill-btn ${geometryId === g.id ? 'active' : ''}`}
+              onClick={() => onChangeGeometry(g.id)}
+            >
+              {g.name}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="zen-color-row">
-        {FRACTAL_PALETTES.map((p) => (
-          <button
-            key={p.id}
-            className={`color-dot ${palette.id === p.id ? 'selected' : ''}`}
-            style={{ background: `linear-gradient(135deg, ${p.primary}, ${p.secondary})` }}
-            onClick={() => onSelectPalette(p)}
-          />
-        ))}
+      <div>
+        <div style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 4 }}>Спектр фрактала</div>
+        <div className="pill-row">
+          {FRACTAL_PALETTES.map((p) => (
+            <button
+              key={p.id}
+              className={`pill-btn ${paletteId === p.id ? 'active' : ''}`}
+              onClick={() => onChangePalette(p.id)}
+              style={{ borderLeft: `3px solid ${p.secondary}` }}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="zen-row">
-        {SOLFEGGIO_FREQS.map((f) => (
-          <button
-            key={f.hz}
-            className={`zen-pill ${frequencyHz === f.hz ? 'selected' : ''}`}
-            onClick={() => onSelectFrequency(f.hz)}
-          >
-            {f.label}
-          </button>
-        ))}
+      <div>
+        <div style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 4 }}>Частота Сольфеджио</div>
+        <div className="pill-row">
+          {SOLFEGGIO_FREQS.map((f) => (
+            <button
+              key={f.hz}
+              className={`pill-btn ${freqHz === f.hz ? 'active' : ''}`}
+              onClick={() => onChangeFreq(f.hz)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="zen-slider-row">
-        <span>Энтропия</span>
+      <div>
+        <div className="action-hint">
+          <span>Энтропия поля</span>
+          <span>{Math.round(entropy * 100)}%</span>
+        </div>
         <input
           type="range"
           min="0"
           max="1"
-          step="0.02"
+          step="0.05"
           value={entropy}
           onChange={(e) => onChangeEntropy(parseFloat(e.target.value))}
-          className="zen-slider"
+          style={{ width: '100%' }}
         />
-        <span>{Math.round(entropy * 100)}%</span>
       </div>
-
-      <button className="primary-btn ghost-btn" onClick={onExitToMenu}>
-        <span className="btn-inner">
-          <Home size={13} /> В главное меню Метавселенной
-        </span>
-      </button>
     </div>
   );
 }

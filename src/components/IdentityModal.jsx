@@ -1,92 +1,66 @@
 import React from 'react';
-import { RefreshCw, Shield, X } from 'lucide-react';
-import { CORE_SHAPES, AURA_STYLES } from '../utils/identity.js';
-import { FRACTAL_PALETTES } from '../data/philosophy.js';
+import { X, RefreshCw } from 'lucide-react';
+import { FRACTAL_PALETTES } from '../data/philosophy';
+import { SHAPES, generateCallsign } from '../utils/identity';
 
-export default function IdentityModal({
-  isOpen,
-  onClose,
-  anonIdentity,
-  onUpdateIdentity,
-  onRegenerateCode,
-  palette,
-  onSelectPalette
-}) {
-  if (!isOpen) return null;
-
+export default function IdentityModal({ identity, onChange, onClose }) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <span className="layer-badge">АНОНИМНАЯ ПРОЕКЦИЯ</span>
-          <button className="sound-btn" onClick={onClose} aria-label="Закрыть">
-            <X size={16} />
-          </button>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="top-bar" style={{ marginBottom: 14 }}>
+          <h3 style={{ margin: 0, fontSize: 16 }}>Анонимный Астральный Профиль</h3>
+          <button className="icon-btn" onClick={onClose}><X size={16} /></button>
         </div>
 
-        <p className="philosophy-text" style={{ fontSize: '12px', marginBottom: '12px' }}>
-          Твоё имя и аккаунт Telegram полностью скрыты. Другие игроки видят только твой астральный позывной, форму ядра и цвет энергии.
+        <p className="philosophy-text">
+          Твой Telegram-аккаунт полностью скрыт от других игроков. В сети виден только твой астральный позывной и спектр.
         </p>
 
-        <div className="archetype-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, padding: '10px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.05)' }}>
           <div>
-            <div className="archetype-tag">
-              <Shield size={11} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-              ТВОЙ ПОЗЫВНОЙ В ЭФИРЕ
-            </div>
-            <div className="archetype-name" style={{ fontSize: '20px', marginBottom: 0 }}>
-              {anonIdentity.anonCode}
-            </div>
+            <div style={{ fontSize: 10, color: 'var(--muted)' }}>Позывной в эфире</div>
+            <div style={{ fontSize: 16, fontWeight: 700 }}>{identity.callsign}</div>
           </div>
-          <button className="chip-icon-btn" onClick={onRegenerateCode} title="Новый случайный код">
-            <RefreshCw size={14} />
+          <button
+            className="secondary-btn"
+            onClick={() => onChange({ ...identity, callsign: generateCallsign() })}
+          >
+            <RefreshCw size={13} /> Сменить
           </button>
         </div>
 
-        <div className="archetype-tag" style={{ marginTop: '10px' }}>ФОРМА ЯДРА</div>
-        <div className="zen-row">
-          {CORE_SHAPES.map((sh) => (
-            <button
-              key={sh.id}
-              className={`zen-pill ${anonIdentity.shapeId === sh.id ? 'selected' : ''}`}
-              onClick={() => onUpdateIdentity({ ...anonIdentity, shapeId: sh.id })}
-            >
-              {sh.glyph} {sh.name}
-            </button>
-          ))}
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>Форма ядра</div>
+          <div className="pill-row">
+            {SHAPES.map((s) => (
+              <button
+                key={s.id}
+                className={`pill-btn ${identity.shapeId === s.id ? 'active' : ''}`}
+                onClick={() => onChange({ ...identity, shapeId: s.id })}
+              >
+                {s.icon} {s.name}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="archetype-tag" style={{ marginTop: '6px' }}>ТИП АУРЫ</div>
-        <div className="zen-row">
-          {AURA_STYLES.map((au) => (
-            <button
-              key={au.id}
-              className={`zen-pill ${anonIdentity.auraId === au.id ? 'selected' : ''}`}
-              onClick={() => onUpdateIdentity({ ...anonIdentity, auraId: au.id })}
-            >
-              {au.glyph} {au.name}
-            </button>
-          ))}
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>Спектр энергии</div>
+          <div className="pill-row">
+            {FRACTAL_PALETTES.map((p) => (
+              <button
+                key={p.id}
+                className={`pill-btn ${identity.paletteId === p.id ? 'active' : ''}`}
+                onClick={() => onChange({ ...identity, paletteId: p.id })}
+                style={{ borderLeft: `4px solid ${p.secondary}` }}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="archetype-tag" style={{ marginTop: '6px' }}>СПЕКТР ЭНЕРГИИ</div>
-        <div className="zen-color-row" style={{ marginTop: '6px' }}>
-          {FRACTAL_PALETTES.map((p) => (
-            <button
-              key={p.id}
-              className={`color-dot ${palette.id === p.id ? 'selected' : ''}`}
-              style={{ background: `linear-gradient(135deg, ${p.primary}, ${p.secondary})` }}
-              onClick={() => {
-                onSelectPalette(p);
-                onUpdateIdentity({ ...anonIdentity, paletteId: p.id });
-              }}
-            />
-          ))}
-        </div>
-
-        <button className="primary-btn sync-btn" onClick={onClose}>
-          Сохранить астральный облик
-        </button>
+        <button className="primary-btn" onClick={onClose}>Сохранить образ</button>
       </div>
     </div>
   );
